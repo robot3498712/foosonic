@@ -18,7 +18,13 @@
 	</head>
 	<body>
 		<div id="content">
-			<div class="ctrl-container hidden">
+			<div class="ctrl-container">
+				<div class="sess-bar hidden">
+					<span class="sess-bar-label">session</span>
+					<span id="sess-title"></span>
+					<span id="sess-meta"></span>
+					<a href="/" class="sess-back">&larr; current list</a>
+				</div>
 				<div class="ctrl">
 					<span class="search">
 						<input type="search" id="search" placeholder="Filter albums  ( / )" autocomplete="off" spellcheck="false" aria-label="Filter albums" />
@@ -32,14 +38,19 @@
 						<select name="ctrls" id="ctrl-select" title="Jump to page"></select>
 					</span>
 					<button type="button" class="btn" id="select-all" title="Select all albums shown (all pages)">Select all</button>
+					<button type="button" class="btn" id="sessions-btn" title="Sessions" aria-haspopup="dialog" aria-controls="drawer">Sessions</button>
 					<span class="label"></span>
 				</div>
 			</div>
 			<div id="container"></div>
 		</div>
-		<div class="foo-container hidden" role="toolbar" aria-label="Selected albums">
+		<div class="foo-container bar-skin hidden" role="toolbar" aria-label="Selected albums">
 			<span id="foo-count"></span>
-			<span class="group target target-remote" title="Add to the remote foobar">
+			<span class="group mode-switch" role="group" aria-label="Actions">
+				<button type="button" class="btn" data-mode="foo" title="foobar actions" aria-pressed="true">foobar</button>
+				<button type="button" class="btn" data-mode="sess" title="Session actions" aria-pressed="false">session</button>
+			</span>
+			<span class="group target target-remote foo-only" title="Add to the remote foobar">
 				<span class="group-label">
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a14.5 14.5 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1.3"/></svg>
 					foo remote
@@ -49,7 +60,7 @@
 					<button type="button" class="btn foo-ctrl" data-client="remote" data-mode="stream">stream</button>
 				</span>
 			</span>
-			<span class="group target target-local" title="Add to foobar on this machine">
+			<span class="group target target-local foo-only" title="Add to foobar on this machine">
 				<span class="group-label">
 					<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>
 					foo
@@ -59,12 +70,38 @@
 					<button type="button" class="btn foo-ctrl" data-client="foo" data-mode="stream">stream</button>
 				</span>
 			</span>
+			<span class="group target target-sess sess-only" title="Session actions">
+				<span class="group-label">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7M19 14v8M15 18h8"/></svg>
+					session
+				</span>
+				<span class="seg">
+					<button type="button" class="btn" id="sess-add" aria-haspopup="menu" aria-expanded="false">add to &hellip;</button>
+					<button type="button" class="btn" id="sess-remove" title="Remove from this session">remove</button>
+				</span>
+				<div id="sess-menu" class="sess-menu hidden" role="menu">
+					<form id="sess-new" class="sess-new">
+						<input type="text" id="sess-new-name" placeholder="New session name" maxlength="200" autocomplete="off" spellcheck="false" aria-label="New session name" />
+						<button type="submit" class="btn">create</button>
+					</form>
+					<div id="sess-menu-list"></div>
+				</div>
+			</span>
 			<span class="group">
-				<button type="button" class="btn" id="foo-open">open dir</button>
+				<button type="button" class="btn foo-only" id="foo-open">open dir</button>
 				<button type="button" class="btn" id="foo-close" title="Clear selection (Esc)">&#x00d7; clear</button>
 			</span>
 		</div>
+		<aside id="drawer" class="drawer hidden" aria-label="Sessions">
+			<div class="drawer-head">
+				<span>Sessions</span>
+				<button type="button" class="btn" id="drawer-close" title="Close (Esc)" aria-label="Close">&#x00d7;</button>
+			</div>
+			<div id="drawer-list"></div>
+		</aside>
+		<div id="toast" class="toast bar-skin hidden" role="status" aria-live="polite"></div>
 		<script type="application/json" id="data">{{ data|safe }}</script>
+		<script type="application/json" id="session">{{ session|safe }}</script>
 		<div id="lightbox" class="lightbox hidden"></div>
 		<div id="curtain" class="curtain hidden"></div>
 		<a id="to-top" class="fab" href="#" title="Back to top" aria-label="Back to top">&uarr;</a>

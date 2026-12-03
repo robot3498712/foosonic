@@ -4,13 +4,13 @@ class Server():
 	def __init__(self, state, qout, qin, evParent):
 		import json, logging, click, threading
 		from io import BytesIO
-		from flask import Flask, send_file, request, render_template
+		from flask import Flask, send_file, request, render_template, jsonify
 		from flask_compress import Compress
 
 		self.state, self.connector = state, connection.LibSoniConn()
 		self.qout, self.qin, self.evParent = qout, qin, evParent
 		self.BytesIO, self.json = BytesIO, json
-		self.send_file, self.request, self.render_template = send_file, request, render_template
+		self.send_file, self.request, self.render_template, self.jsonify = send_file, request, render_template, jsonify
 		# one request/reply exchange with the main thread at a time;
 		# replies of timed out requests are counted and discarded later
 		self.lock, self.stale = threading.Lock(), 0
@@ -23,6 +23,10 @@ class Server():
 		app.route('/open/<id>')(self._open)
 		app.route('/add/<client>/<mode>', methods=['POST'])(self._add)
 		app.route('/')(self._index)
+		app.route('/s/<int:sid>')(self._session)
+		app.route('/sessions')(self._sessions)
+		app.route('/sessions', methods=['POST'])(self._sessNew)
+		app.route('/sessions/<int:sid>/<op>', methods=['POST'])(self._sessOp)
 
 		log = logging.getLogger('werkzeug')
 		log.disabled = True
@@ -89,15 +93,57 @@ class Server():
 	def _index(self):
 		ok, choices = self._ask("\x30")
 		if not ok or choices is None: return 'busy, try again', 503
-		d = []
+		return self._page(choices)
+
+	def _js(self, v):
+		# escaped to be safe inside <script>
+		return self.json.dumps(v).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
+
+	def _page(self, choices, session=None):
+		# list of [id, name, kind] keeps the order; kind 's': songs (after the separator), else 'a'
+		d, kind = [], 'a'
 		for choice in choices:
-			try:
-				if not choice.value: raise ValueError
-				d.append([choice.value, choice.name])
-			except: pass
-		# list of [id, name] keeps the order; escape to be safe inside <script>
-		data = self.json.dumps(d).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
-		return self.render_template('index.html', data=data)
+			value = getattr(choice, 'value', None)
+			if not value:
+				kind = 's'
+				continue
+			d.append([value, choice.name, kind])
+		return self.render_template('index.html', data=self._js(d), session=self._js(session))
+
+	# --- sessions: handled by the main process (foosonic.webSess)
+
+	def _sess(self, req):
+		''' returns (reply dict, None) or (None, error response) '''
+		ok, r = self._ask("\x40\0" + self.json.dumps(req), timeout=10)
+		if not ok: return None, ('timeout', 504)
+		if not isinstance(r, dict): return None, ('bad reply', 500)
+		if 'error' in r: return None, (r['error'], r.get('status', 400))
+		return r, None
+
+	def _body(self):
+		b = self.request.get_json(silent=True)
+		return b if isinstance(b, dict) else {}
+
+	def _session(self, sid):
+		r, err = self._sess({'op': 'get', 'id': sid})
+		if err: return err
+		choices = r.pop('choices')
+		return self._page(choices, session=r)
+
+	def _sessions(self):
+		r, err = self._sess({'op': 'list'})
+		return err or self.jsonify(r)
+
+	def _sessNew(self):
+		b = self._body()
+		r, err = self._sess({'op': 'new', 'name': b.get('name'), 'items': b.get('items')})
+		return err or self.jsonify(r)
+
+	def _sessOp(self, sid, op):
+		if op not in ('add', 'remove', 'rename', 'delete'): return 'not found', 404
+		b = self._body()
+		r, err = self._sess({'op': op, 'id': sid, 'name': b.get('name'), 'items': b.get('items'), 'ids': b.get('ids')})
+		return err or self.jsonify(r)
 # end Server()
 
 # define

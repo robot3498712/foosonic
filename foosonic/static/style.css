@@ -162,6 +162,127 @@ select#ctrl-select {
 	white-space: nowrap;
 }
 
+/* session shown: name above the controls */
+.sess-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 12px;
+	padding: 10px var(--gap) 0;
+}
+.sess-bar-label {
+	font-size: 12px;
+	text-transform: uppercase;
+	letter-spacing: .06em;
+	color: var(--muted);
+}
+#sess-title {
+	font-size: 17px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+#sess-meta {
+	color: var(--muted);
+	font-size: 14px;
+}
+.sess-back {
+	margin-left: auto;
+	color: var(--text);
+	font-size: 14px;
+	text-decoration: none;
+}
+.sess-back:hover {
+	text-decoration: underline;
+}
+
+/* sessions drawer */
+.drawer {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 1000;
+	width: min(380px, 92vw);
+	display: flex;
+	flex-direction: column;
+	background: var(--surface);
+	border-left: 1px solid var(--border);
+	box-shadow: -8px 0 30px rgba(0, 0, 0, .18);
+	animation: drawer-in .16s ease-out;
+}
+@keyframes drawer-in {
+	from {
+		transform: translateX(24px);
+		opacity: 0;
+	}
+}
+.drawer-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--border);
+	font-size: 16px;
+	font-weight: 600;
+}
+#drawer-close {
+	padding: 2px 10px;
+	font-size: 18px;
+	line-height: 1;
+}
+#drawer-list {
+	flex: 1;
+	overflow-y: auto;
+}
+.sess-row {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--border);
+}
+.sess-row:hover {
+	background: var(--hover);
+}
+.sess-row.current {
+	background: var(--hover);
+	box-shadow: inset 3px 0 var(--accent);
+}
+.sess-name {
+	color: var(--text);
+	font-weight: 600;
+	text-decoration: none;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sess-name:hover {
+	text-decoration: underline;
+}
+.sess-meta {
+	color: var(--muted);
+	font-size: 13px;
+}
+.sess-acts {
+	display: flex;
+	gap: 6px;
+	margin-top: 4px;
+}
+.sess-acts .btn {
+	padding: 2px 10px;
+	font-size: 13px;
+}
+.sess-rename {
+	font: inherit;
+	font-weight: 600;
+	padding: 3px 6px;
+	border-radius: 4px;
+	border: 1px solid var(--accent);
+	background: var(--surface);
+	color: var(--text);
+	outline: none;
+}
+
 /* album grid */
 #container {
 	padding: var(--gap);
@@ -268,13 +389,98 @@ select#ctrl-select {
 		opacity: .85;
 	}
 }
+/* heading before the songs of a list (after the albums) */
+.divider {
+	grid-column: 1 / -1;
+	margin-top: 10px;
+	padding: 4px 2px;
+	border-bottom: 1px solid var(--border);
+	color: var(--muted);
+	font-size: 13px;
+	text-transform: uppercase;
+	letter-spacing: .06em;
+}
 .empty {
 	color: var(--muted);
 	text-align: center;
 	padding: 48px 0;
 }
 
-/* floating action bar for selected albums; foobar-style toolbar: flat grey, square corners, etched separators */
+/* action bar and toast: foobar-style toolbar (flat grey, square corners, etched separators),
+   in the opposite scheme of the page for contrast: dark on a light page, light on a dark page */
+.bar-skin {
+	--bar-bg: #202020;
+	--bar-text: #e6e6e6;
+	--bar-muted: #9a9a9a;
+	--bar-frame: #555;
+	--bar-shadow: rgba(0, 0, 0, .3);
+	--bar-sep: #3a3a3a;
+	--bar-etch: #111;
+	--bar-btn: #2d2d2d;
+	--bar-btn-line: #4a4a4a;
+	--bar-btn-down: #1f3a52;
+	/* the targets: label, icon and button hover in their own color */
+	--remote: #6cb6f5;
+	--remote-hover: #3d8fd6;
+	--remote-tint: #1f3a52;
+	--local: #7fcf84;
+	--local-hover: #4caf50;
+	--local-tint: #1e3a20;
+	--sess: #cfa6f0;
+	--sess-hover: #a36ad8;
+	--sess-tint: #3a2a4f;
+	background: var(--bar-bg);
+	color: var(--bar-text);
+	border: 1px solid var(--bar-frame);
+	border-radius: 0;
+	box-shadow: 2px 2px 0 var(--bar-shadow);
+	font: 14px/1.3 "Segoe UI", Tahoma, system-ui, sans-serif;
+}
+html.dark .bar-skin {
+	--bar-bg: #f0f0f0;
+	--bar-text: #1a1a1a;
+	--bar-muted: #555;
+	--bar-frame: #a0a0a0;
+	--bar-shadow: rgba(0, 0, 0, .45);
+	--bar-sep: #c8c8c8;
+	--bar-etch: #fff;
+	--bar-btn: #fdfdfd;
+	--bar-btn-line: #adadad;
+	--bar-btn-down: #cce4f7;
+	--remote: #0063b1;
+	--remote-hover: #0078d7;
+	--remote-tint: #e5f1fb;
+	--local: #2e7d32;
+	--local-hover: #43a047;
+	--local-tint: #e8f5e9;
+	--sess: #7b3fa0;
+	--sess-hover: #9b59c6;
+	--sess-tint: #f3e8fa;
+}
+@media (prefers-color-scheme: dark) {
+	html:not(.light) .bar-skin {
+		--bar-bg: #f0f0f0;
+		--bar-text: #1a1a1a;
+		--bar-muted: #555;
+		--bar-frame: #a0a0a0;
+		--bar-shadow: rgba(0, 0, 0, .45);
+		--bar-sep: #c8c8c8;
+		--bar-etch: #fff;
+		--bar-btn: #fdfdfd;
+		--bar-btn-line: #adadad;
+		--bar-btn-down: #cce4f7;
+		--remote: #0063b1;
+		--remote-hover: #0078d7;
+		--remote-tint: #e5f1fb;
+		--local: #2e7d32;
+		--local-hover: #43a047;
+		--local-tint: #e8f5e9;
+		--sess: #7b3fa0;
+		--sess-hover: #9b59c6;
+		--sess-tint: #f3e8fa;
+	}
+}
+/* floating action bar for selected albums */
 .foo-container {
 	position: fixed;
 	left: 50%;
@@ -289,68 +495,7 @@ select#ctrl-select {
 	width: max-content;
 	max-width: calc(100% - 2 * var(--gap));
 	padding: 6px 7px;
-	font: 14px/1.3 "Segoe UI", Tahoma, system-ui, sans-serif;
-	--bar-bg: #f0f0f0;
-	--bar-text: #1a1a1a;
-	--bar-muted: #555;
-	--bar-frame: #a0a0a0;
-	--bar-shadow: rgba(0, 0, 0, .14);
-	--bar-sep: #c8c8c8;
-	--bar-etch: #fff;
-	--bar-btn: #fdfdfd;
-	--bar-btn-line: #adadad;
-	--bar-btn-down: #cce4f7;
-	/* the two foobar targets: label, icon and button hover in their own color */
-	--remote: #0063b1;
-	--remote-hover: #0078d7;
-	--remote-tint: #e5f1fb;
-	--local: #2e7d32;
-	--local-hover: #43a047;
-	--local-tint: #e8f5e9;
-	background: var(--bar-bg);
-	color: var(--bar-text);
-	border: 1px solid var(--bar-frame);
-	border-radius: 0;
-	box-shadow: 2px 2px 0 var(--bar-shadow);
 	animation: bar-in .18s ease-out;
-}
-html.dark .foo-container {
-	--bar-bg: #202020;
-	--bar-text: #e6e6e6;
-	--bar-muted: #9a9a9a;
-	--bar-frame: #555;
-	--bar-shadow: rgba(0, 0, 0, .45);
-	--bar-sep: #3a3a3a;
-	--bar-etch: #111;
-	--bar-btn: #2d2d2d;
-	--bar-btn-line: #4a4a4a;
-	--bar-btn-down: #1f3a52;
-	--remote: #6cb6f5;
-	--remote-hover: #3d8fd6;
-	--remote-tint: #1f3a52;
-	--local: #7fcf84;
-	--local-hover: #4caf50;
-	--local-tint: #1e3a20;
-}
-@media (prefers-color-scheme: dark) {
-	html:not(.light) .foo-container {
-		--bar-bg: #202020;
-		--bar-text: #e6e6e6;
-		--bar-muted: #9a9a9a;
-		--bar-frame: #555;
-		--bar-shadow: rgba(0, 0, 0, .45);
-		--bar-sep: #3a3a3a;
-		--bar-etch: #111;
-		--bar-btn: #2d2d2d;
-		--bar-btn-line: #4a4a4a;
-		--bar-btn-down: #1f3a52;
-		--remote: #6cb6f5;
-		--remote-hover: #3d8fd6;
-		--remote-tint: #1f3a52;
-		--local: #7fcf84;
-		--local-hover: #4caf50;
-		--local-tint: #1e3a20;
-	}
 }
 @keyframes bar-in {
 	from {
@@ -418,6 +563,34 @@ html.dark .foo-container {
 	--h: var(--local-hover);
 	--ht: var(--local-tint);
 }
+.foo-container .target-sess {
+	--t: var(--sess);
+	position: relative;
+}
+.foo-container .target-sess .btn, .mode-switch .btn[data-mode="sess"] {
+	--h: var(--sess-hover);
+	--ht: var(--sess-tint);
+}
+/* foobar / session switch: two latching buttons */
+.mode-switch .btn {
+	margin: 0;
+	padding: 0 11px;
+}
+.mode-switch .btn + .btn {
+	border-left: 0;
+}
+.mode-switch .btn[aria-pressed="true"] {
+	background: var(--bar-btn-down);
+	border-color: var(--bar-frame);
+	box-shadow: inset 1px 1px 2px rgba(0, 0, 0, .3);
+	font-weight: 600;
+}
+.mode-switch .btn[data-mode="sess"][aria-pressed="true"] {
+	background: var(--sess-tint);
+}
+.foo-container.mode-sess .foo-only, .foo-container:not(.mode-sess) .sess-only {
+	display: none !important;
+}
 .foo-container .target svg {
 	width: 17px;
 	height: 17px;
@@ -437,6 +610,104 @@ html.dark .foo-container {
 	font-weight: 600;
 	padding: 0 10px 0 5px;
 	white-space: nowrap;
+}
+/* "add to ..." menu above the session group */
+.sess-menu {
+	position: absolute;
+	left: 0;
+	bottom: calc(100% + 13px);
+	width: 340px;
+	max-width: calc(100vw - 2 * var(--gap));
+	max-height: min(420px, 60vh);
+	overflow-y: auto;
+	padding: 4px;
+	display: block !important;
+	background: var(--bar-bg);
+	color: var(--bar-text);
+	border: 1px solid var(--bar-frame);
+	box-shadow: 2px 2px 0 var(--bar-shadow);
+}
+.sess-menu.hidden {
+	display: none !important;
+}
+.sess-new {
+	display: flex;
+	gap: 4px;
+	padding: 2px 2px 6px;
+	margin-bottom: 4px;
+	border-bottom: 1px solid var(--bar-sep);
+}
+.sess-new input {
+	flex: 1;
+	min-width: 0;
+	height: 30px;
+	padding: 0 8px;
+	font: inherit;
+	background: var(--bar-btn);
+	color: var(--bar-text);
+	border: 1px solid var(--bar-btn-line);
+	border-radius: 2px;
+}
+.sess-new input:focus {
+	outline: none;
+	border-color: var(--sess-hover);
+}
+.sess-new input::placeholder {
+	color: var(--bar-muted);
+}
+.sess-item {
+	display: block;
+	width: 100%;
+	padding: 5px 8px;
+	font: inherit;
+	text-align: left;
+	background: none;
+	color: var(--bar-text);
+	border: 1px solid transparent;
+	cursor: pointer;
+}
+.sess-item:hover, .sess-item:focus-visible {
+	background: var(--sess-tint);
+	border-color: var(--sess-hover);
+	outline: none;
+}
+.sess-item-name {
+	display: block;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sess-item-meta {
+	display: block;
+	font-size: 12px;
+	color: var(--bar-muted);
+}
+.sess-note {
+	margin: 8px;
+	color: var(--muted);
+	font-size: 14px;
+}
+.sess-menu .sess-note {
+	color: var(--bar-muted);
+}
+/* short notice where the action bar was */
+.toast {
+	position: fixed;
+	left: 50%;
+	bottom: 16px;
+	transform: translateX(-50%);
+	z-index: 1000;
+	max-width: calc(100% - 2 * var(--gap));
+	padding: 9px 14px;
+	animation: bar-in .18s ease-out;
+}
+.toast a {
+	color: var(--sess);
+	font-weight: 600;
+}
+body.selecting .toast {
+	display: none;
 }
 body.selecting #container {
 	padding-bottom: 140px;

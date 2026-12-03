@@ -1028,6 +1028,81 @@ def makeSession(selected=False, alIds=[]):
 	_state.sessions.insert(0, Choice(fname, name=sessLabel(fname, state.selChoice)))
 	sessSave(fname, state.selChoice, _state.choices if not selected else getSessionChoices(selected=True, alIds=alIds))
 
+def sessPath(sid):
+	return os.path.join(sd, f"./cache/sess.{int(sid)}.obj")
+
+def sessInfo(fname):
+	sess = sessLoad(fname)
+	albums, songs = splitChoices(sess['choices'])
+	created = int((fname.split('.'))[-2])
+	return {'id': created, 'name': sess['name'], 'albums': len(albums), 'songs': len(songs),
+		'created': strftime('%Y-%m-%d %H:%M', localtime(created))}
+
+def webSess(req):
+	'''
+	web app session requests (web.py): {'op': list | get | new | add | remove | rename | delete, 'id', 'name', 'items', 'ids'}
+		items: [[id, label, kind]], kind 's' for songs (after the separator), else albums; ids: [id]
+	returns a dict; {'error', 'status'} on failure
+	the CLI keeps showing what it shows; its session list is re-read on next use
+	'''
+	import json
+	def name(v):
+		v = str(v or '').strip()
+		if not v or len(v) > 200: raise ValueError('invalid name')
+		return v
+	def items(v):
+		albums, songs = set(), set()
+		for e in v or []:
+			id, label, kind = (list(e) + [None, None, None])[:3]
+			if not isinstance(id, str) or not id or not isinstance(label, str): raise ValueError('invalid items')
+			(songs if kind == 's' else albums).add((label, id))
+		if not albums and not songs: raise ValueError('no items')
+		return albums, songs
+	try:
+		req = json.loads(req)
+		op = req.get('op')
+		if op == 'list':
+			return {'sessions': [sessInfo(c.value) for c in sessList()]}
+		if op == 'new':
+			n, (albums, songs) = name(req.get('name')), items(req.get('items'))
+			sid = int(time())
+			while os.path.exists(sessPath(sid)): sid += 1
+			sessSave(sessPath(sid), n, joinChoices(albums, songs))
+			_state.sessions = []
+			return sessInfo(sessPath(sid))
+		fname = sessPath(req.get('id'))
+		if not os.path.isfile(fname): return {'error': 'session not found', 'status': 404}
+		sess = sessLoad(fname)
+		match op:
+			case 'get':
+				return {**sessInfo(fname), 'choices': sess['choices']}
+			case 'add':
+				albums, songs = splitChoices(sess['choices'])
+				al, so = items(req.get('items'))
+				sessSave(fname, sess['name'], joinChoices(albums | al, songs | so))
+			case 'remove':
+				ids = set(str(i) for i in req.get('ids') or [])
+				albums, songs = splitChoices(sess['choices'], keep=lambda c: c.value not in ids)
+				_state.sessions = []
+				if not albums and not songs:
+					os.remove(fname)
+					return {'deleted': True}
+				sessSave(fname, sess['name'], joinChoices(albums, songs))
+			case 'rename':
+				sessSave(fname, name(req.get('name')), sess['choices'])
+			case 'delete':
+				os.remove(fname)
+				_state.sessions = []
+				return {'deleted': True}
+			case _:
+				return {'error': 'unknown request', 'status': 400}
+		_state.sessions = []
+		return sessInfo(fname)
+	except (ValueError, TypeError, AttributeError) as e:
+		return {'error': str(e) or 'invalid request', 'status': 400}
+	except Exception as e:
+		return {'error': type(e).__name__, 'status': 500}
+
 def getStations():
 	_state.choices = []
 	for k, v in cfg.radio.items():
@@ -1190,6 +1265,9 @@ def show(fn):
 			qout.put(None)
 		elif r == "\x30":
 			qout.put(_state.choices)
+		elif r.startswith("\x40\0"):
+			# web app: session request (json), reply a dict
+			qout.put(webSess(r[2:]))
 		elif r == "\x42":
 			tWndManual()
 

@@ -8,6 +8,7 @@ Changes since 0.2.7:
 * History of album lists, like in a browser: alt-left back, alt-right forward.
 * Artists picked inside the app (alt-a) show their own albums, then their tracks on other albums (compilations, guest spots).
 * Web app: filter field, select all, cover preview on hover, foobar-style action bar, faster loading.
+* Web app sessions: open, rename and delete sessions, add albums to a session or a new one, remove albums. See Web app below.
 * Cache updates renamed for consistency and combinable: `-ug` genres, `-uar` artists (was `-ua`), `-ual` albums, `-uall` all three. Genre and artist lists are also refreshed after `--scan`.
 
 Fixes:
@@ -45,7 +46,7 @@ While modern desktop apps such as Sonixd look nice and work well enough, there a
 * Stream albums, or add playlists based on filesystem paths.
 * Session management (playlists, in other words).
 * History of album lists, like in a web browser: alt-left back, alt-right forward. In the genre, artist, radio and session lists alt-left returns to the album list. The last 20 lists are kept in memory (not across restarts), each with its cursor position and filter text. Sessions are re-read when returned to.
-* Web app with a subset of features, displaying cover art: filter, select all, hover preview, add to foobar.
+* Web app with a subset of features, displaying cover art: filter, select all, hover preview, add to foobar, sessions. The action bar switches between foobar and session actions.
 
 [wiki](https://github.com/robot3498712/foosonic/wiki/foosonic-wiki) with sample images.
 
@@ -65,6 +66,17 @@ Matching is case-insensitive and ignores accents, so plain ASCII finds accented 
 This is only a partial transliteration. Non-Latin scripts (Cyrillic, Greek, CJK, ...) are not transliterated: *Кино* is found by `кино`, but not by `kino`. The same rules apply to the filter in the web app.
 
 Album searches use a local catalog (cache/albums.obj). It picks up added and removed albums on every search, and is rebuilt after `--scan` and at least once a week (`catalogDays` in _config.py). Run `-ual` after retagging to see the changes at once (`-uall` updates the genre and artist lists as well).
+
+
+### Web app
+
+Shows the list currently shown in foosonic, with cover art; reload the page after picking another list. `/` focuses the filter, arrow keys change pages, Esc clears the selection. Songs (e.g. an artist's tracks on other albums) are listed under a heading after the albums.
+
+Selecting albums brings up the action bar. Its **foobar | session** switch chooses which actions it shows:
+* **foobar**: add to the remote foobar or to foobar on this machine (file system or stream), open the album directory.
+* **session**: **add to…** stores the selection in a new session (type a name, Enter) or adds it to an existing one. **remove** takes it out of the session shown; removing the last album deletes the session, as in the CLI.
+
+**Sessions** in the header lists all sessions: click one to open it (own address, so bookmarks and the back button work), or rename / delete it. Changes are saved at once and shared with the CLI. A list already open in the CLI is not updated, though: reload it there (alt-left, or alt-s for the session list).
 
 
 ### Technical notes

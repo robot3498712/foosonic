@@ -9,7 +9,10 @@ var onpage = 0,
 	observer = null,
 	albumIds = [],
 	busy = false,
-	allData = [], // [id, name, normalized name]
+	allData = [], // [id, name, normalized name, kind ('a' album, 's' song)]
+	byId = new Map(), // id -> item of allData
+	sess = null, // the session shown (page /s/<id>): {id, name, albums, songs, created}
+	barMode = 'foo', // action bar: 'foo' foobar actions, 'sess' session actions
 	perPage = 60,
 	filter = { key: '', terms: [], query: '', shown: 0, list: [], timer: null }
 ;
@@ -288,7 +291,15 @@ function buildPage(page) {
 	let cp = document.getElementById(`page-${page}`),
 		frag = document.createDocumentFragment()
 	;
-	for (let [id, name] of pagedata[page]) {
+	let first = page * perPage;
+	for (let [k, [id, name, , kind]] of pagedata[page].entries()) {
+		let prev = filter.list[first + k - 1];
+		if (kind == 's' && (!prev || prev[3] != 's')) {
+			let h = document.createElement("div");
+			h.className = "divider";
+			h.textContent = "Songs";
+			frag.appendChild(h);
+		}
 		let tile = document.createElement("div");
 		tile.className = "tile";
 		tile.dataset.id = id;
@@ -345,6 +356,7 @@ function updateSelection() {
 	} else {
 		hideEl('.foo-container');
 		document.body.classList.remove('selecting');
+		sessMenu.close();
 	}
 	if (n >= 2) hideEl('#foo-open');
 	else showEl('#foo-open');
@@ -457,6 +469,282 @@ function isDark() {
 	return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
+// --- sessions
+
+function setData(list) {
+	allData = list;
+	byId = new Map(list.map(item => [String(item[0]), item]));
+}
+
+function plural(n, word) { return `${n} ${word}${n == 1 ? '' : 's'}`; }
+
+function sessMeta(s) {
+	let parts = [plural(s.albums, 'album')];
+	if (s.songs) parts.push(plural(s.songs, 'song'));
+	parts.push(s.created);
+	return parts.join(' · ');
+}
+
+function updateSessBar() {
+	if (!sess) return;
+	$('#sess-title').text(sess.name);
+	$('#sess-meta').text(sessMeta(sess));
+	document.title = `${sess.name} · foosonic`;
+}
+
+// json request to the session api (GET without body, else POST); the reply, or null after an alert
+async function sessApi(url, body) {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 15000); // server gives up after 10s
+	try {
+		let opts = { signal: controller.signal };
+		if (body !== undefined) {
+			opts.method = 'POST';
+			opts.headers = { 'Content-Type': 'application/json' };
+			opts.body = JSON.stringify(body);
+		}
+		let r = await fetch(url, opts);
+		if (!r.ok) {
+			alert(`session request failed: ${r.status} ${await r.text()}`);
+			return null;
+		}
+		return await r.json();
+	} catch (error) {
+		alert("request error or timeout");
+		return null;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+var toast = {
+	timer: null,
+	show: function(text, href) {
+		let el = document.getElementById('toast');
+		el.textContent = text;
+		if (href) {
+			let a = document.createElement('a');
+			a.href = href;
+			a.textContent = 'open';
+			el.append(' ', a);
+		}
+		showEl(el);
+		clearTimeout(toast.timer);
+		toast.timer = setTimeout(() => hideEl(el), 5000);
+	}
+};
+
+// action bar: foobar or session actions
+function setBarMode(mode) {
+	barMode = mode == 'sess' ? 'sess' : 'foo';
+	$('.foo-container').toggleClass('mode-sess', barMode == 'sess');
+	$('.mode-switch .btn').each(function() {
+		this.setAttribute('aria-pressed', this.dataset.mode == barMode ? 'true' : 'false');
+	});
+	try { localStorage.barMode = barMode; } catch (e) {}
+	sessMenu.close();
+}
+
+// selected entries as [id, label, kind], for the session api
+function selectedItems() {
+	return albumIds.map(id => byId.get(id)).filter(Boolean).map(item => [String(item[0]), item[1], item[3]]);
+}
+
+// "add to ..." menu above the action bar: a new session, or one of the others
+var sessMenu = {
+	isOpen: function() { return !$('#sess-menu').hasClass('hidden'); },
+	open: async function() {
+		if (busy) return;
+		let menu = document.getElementById('sess-menu'),
+			list = document.getElementById('sess-menu-list'),
+			input = document.getElementById('sess-new-name')
+		;
+		list.innerHTML = '<p class="sess-note">Loading&hellip;</p>';
+		input.value = '';
+		showEl(menu);
+		$('#sess-add').attr('aria-expanded', 'true');
+		input.focus();
+		let r = await sessApi('/sessions');
+		if (!sessMenu.isOpen()) return;
+		if (!r) return sessMenu.close();
+		list.innerHTML = '';
+		let others = r.sessions.filter(s => !sess || s.id != sess.id);
+		if (!others.length) {
+			list.innerHTML = '<p class="sess-note">No other sessions yet.</p>';
+			return;
+		}
+		for (let s of others) {
+			let b = document.createElement('button'),
+				n = document.createElement('span'),
+				m = document.createElement('span')
+			;
+			b.type = 'button';
+			b.className = 'sess-item';
+			b.setAttribute('role', 'menuitem');
+			b.dataset.id = s.id;
+			n.className = 'sess-item-name';
+			n.textContent = s.name;
+			m.className = 'sess-item-meta';
+			m.textContent = sessMeta(s);
+			b.append(n, m);
+			list.appendChild(b);
+		}
+	},
+	close: function() {
+		hideEl('#sess-menu');
+		$('#sess-add').attr('aria-expanded', 'false');
+	}
+};
+
+// add the selection to session id, or to a new session named name (id null)
+async function sessAdd(id, name) {
+	if (busy || !albumIds.length) return;
+	let items = selectedItems();
+	sessMenu.close();
+	busy = true;
+	showWait();
+	let r = id === null
+		? await sessApi('/sessions', { name: name, items: items })
+		: await sessApi(`/sessions/${id}/add`, { items: items });
+	showWait(true);
+	busy = false;
+	if (!r) return; // keep the selection, for a retry
+	onCloseFoo();
+	toast.show(`${plural(items.length, 'album')} ${id === null ? 'stored in new session' : 'added to'} “${r.name}”.`, `/s/${r.id}`);
+	if (drawer.isOpen()) drawer.load();
+}
+
+// remove the selection from the session shown; the last one removed deletes the session
+async function sessRemove() {
+	if (busy || !sess || !albumIds.length) return;
+	let ids = albumIds.slice(),
+		gone = new Set(ids),
+		all = allData.every(item => gone.has(String(item[0]))),
+		q = `Remove ${plural(ids.length, 'album')} from session “${sess.name}”?`
+	;
+	if (all) q += '\n\nNothing will be left, so the session is deleted.';
+	if (!confirm(q)) return;
+	busy = true;
+	showWait();
+	let r = await sessApi(`/sessions/${sess.id}/remove`, { ids: ids });
+	showWait(true);
+	busy = false;
+	if (!r) return;
+	if (r.deleted) {
+		location.href = '/';
+		return;
+	}
+	Object.assign(sess, r);
+	updateSessBar();
+	setData(allData.filter(item => !gone.has(String(item[0]))));
+	albumIds = [];
+	filter.key = null; // re-render, keeping the filter
+	applyFilter();
+	updateSelection();
+	toast.show(`${plural(ids.length, 'album')} removed.`);
+	if (drawer.isOpen()) drawer.load();
+}
+
+// session list: open, rename, delete
+var drawer = {
+	isOpen: function() { return !$('#drawer').hasClass('hidden'); },
+	open: function() {
+		popin.hide();
+		sessMenu.close();
+		showEl('#drawer');
+		drawer.load();
+	},
+	close: function() { hideEl('#drawer'); },
+	load: async function() {
+		let list = document.getElementById('drawer-list');
+		list.innerHTML = '<p class="sess-note">Loading&hellip;</p>';
+		let r = await sessApi('/sessions');
+		list.innerHTML = '';
+		if (!r) return;
+		if (!r.sessions.length) {
+			list.innerHTML = '<p class="sess-note">No sessions yet. Select albums, then <b>session</b> &rarr; <b>add to</b> in the action bar.</p>';
+			return;
+		}
+		for (let s of r.sessions) list.appendChild(drawer.row(s));
+	},
+	row: function(s) {
+		let row = document.createElement('div'),
+			a = document.createElement('a'),
+			m = document.createElement('span'),
+			acts = document.createElement('span')
+		;
+		row.className = 'sess-row' + (sess && s.id == sess.id ? ' current' : '');
+		row._s = s;
+		a.className = 'sess-name';
+		a.href = `/s/${s.id}`;
+		a.textContent = a.title = s.name;
+		m.className = 'sess-meta';
+		m.textContent = sessMeta(s);
+		acts.className = 'sess-acts';
+		acts.innerHTML = '<button type="button" class="btn" data-act="rename">rename</button>'
+			+ '<button type="button" class="btn" data-act="delete">delete</button>';
+		row.append(a, m, acts);
+		return row;
+	},
+	rename: function(row) {
+		let s = row._s,
+			a = row.querySelector('.sess-name'),
+			input = document.createElement('input'),
+			done = false
+		;
+		if (!a) return; // already editing
+		input.type = 'text';
+		input.className = 'sess-rename';
+		input.value = s.name;
+		input.maxLength = 200;
+		input.spellcheck = false;
+		input.setAttribute('aria-label', 'Session name');
+		a.replaceWith(input);
+		input.focus();
+		input.select();
+		let finish = async function(save) {
+			if (done) return;
+			done = true;
+			let name = input.value.trim();
+			if (save && name && name !== s.name) {
+				let r = await sessApi(`/sessions/${s.id}/rename`, { name: name });
+				if (r) {
+					s.name = r.name;
+					if (sess && sess.id == s.id) {
+						sess.name = r.name;
+						updateSessBar();
+					}
+				}
+			}
+			a.textContent = a.title = s.name;
+			input.replaceWith(a);
+		};
+		input.addEventListener('keydown', function(ev) {
+			if (ev.key == 'Enter') {
+				ev.preventDefault();
+				finish(true);
+			} else if (ev.key == 'Escape') {
+				ev.preventDefault();
+				ev.stopPropagation(); // keep the drawer open
+				finish(false);
+			}
+		});
+		input.addEventListener('blur', function() { finish(true); });
+	},
+	remove: async function(row) {
+		let s = row._s;
+		if (!confirm(`Delete session “${s.name}” (${sessMeta(s)})?\n\nThis cannot be undone.`)) return;
+		let r = await sessApi(`/sessions/${s.id}/delete`, {});
+		if (!r) return;
+		if (sess && sess.id == s.id) {
+			location.href = '/';
+			return;
+		}
+		row.remove();
+		if (!document.querySelector('#drawer-list .sess-row')) drawer.load();
+	}
+};
+
 document.addEventListener("DOMContentLoaded", function(event) {
 	let data = [];
 	try { data = JSON.parse(document.getElementById("data").textContent) || []; }
@@ -473,15 +761,25 @@ document.addEventListener("DOMContentLoaded", function(event) {
 	;
 	perPage = perRow * 10;
 
-	allData = data.map(item => [item[0], item[1], norm(item[1])]);
+	setData(data.map(item => [item[0], item[1], norm(item[1]), item[2] == 's' ? 's' : 'a']));
+
+	try { sess = JSON.parse(document.getElementById("session").textContent); }
+	catch (e) { sess = null; }
+	if (sess) {
+		showEl('.sess-bar');
+		updateSessBar();
+	} else {
+		hideEl('#sess-remove');
+	}
+	try { setBarMode(localStorage.barMode); }
+	catch (e) { setBarMode('foo'); }
 
 	if (!data.length) {
 		let p = document.createElement("p");
 		p.className = "empty";
 		p.textContent = "Nothing to show. Pick a list in foosonic, then reload this page.";
 		container.appendChild(p);
-	} else {
-		showEl('div.ctrl-container');
+		hideEl('.ctrl .search, #select-all, .ctrl .label');
 	}
 
 	$('.ctrlf').click(function() { onNavigate('f'); });
@@ -565,6 +863,8 @@ document.addEventListener("DOMContentLoaded", function(event) {
 		if (ev.key == 'Escape') {
 			popin.hide();
 			if (!$('#lightbox').hasClass('hidden')) { if (!busy) lightbox.unbox(); }
+			else if (sessMenu.isOpen()) sessMenu.close();
+			else if (drawer.isOpen()) drawer.close();
 			else if (albumIds.length) onCloseFoo();
 			return;
 		}
@@ -602,7 +902,7 @@ document.addEventListener("DOMContentLoaded", function(event) {
 			const controller = new AbortController();
 			const timer = setTimeout(() => controller.abort(), 15000); // server gives up after 10s
 			try {
-				let r = await fetch(`open/${encodeURIComponent(albumIds[0])}`, {signal: controller.signal});
+				let r = await fetch(`/open/${encodeURIComponent(albumIds[0])}`, {signal: controller.signal});
 				if (!r.ok) alert(`open dir failed: ${r.status} ${await r.text()}`);
 			} catch (error) {
 				alert("request error or timeout");
@@ -615,6 +915,39 @@ document.addEventListener("DOMContentLoaded", function(event) {
 
 	$('#foo-close').click(onCloseFoo);
 	$('#select-all').click(onSelectAll);
+
+	// sessions
+	$('.mode-switch .btn').click(function() { setBarMode(this.dataset.mode); });
+	$('#sess-add').click(function() {
+		if (sessMenu.isOpen()) sessMenu.close();
+		else sessMenu.open();
+	});
+	$('#sess-menu-list').on('click', '.sess-item', function() { sessAdd(Number(this.dataset.id)); });
+	$('#sess-new').on('submit', function(ev) {
+		ev.preventDefault();
+		let input = document.getElementById('sess-new-name'),
+			name = input.value.trim()
+		;
+		if (name) sessAdd(null, name);
+		else input.focus();
+	});
+	$('#sess-remove').click(sessRemove);
+	$('#sessions-btn').click(function() {
+		if (drawer.isOpen()) drawer.close();
+		else drawer.open();
+	});
+	$('#drawer-close').click(drawer.close);
+	$('#drawer-list').on('click', '[data-act]', function() {
+		let row = $(this).closest('.sess-row')[0];
+		if (this.dataset.act == 'rename') drawer.rename(row);
+		else drawer.remove(row);
+	});
+	// a click elsewhere closes the menu and the drawer
+	document.addEventListener('mousedown', function(ev) {
+		let t = ev.target;
+		if (sessMenu.isOpen() && !t.closest('#sess-menu, #sess-add')) sessMenu.close();
+		if (drawer.isOpen() && !t.closest('#drawer, #sessions-btn')) drawer.close();
+	});
 
 	$('.foo-ctrl').click(function(ev) {
 		if (busy || !albumIds.length) return;
@@ -629,7 +962,7 @@ document.addEventListener("DOMContentLoaded", function(event) {
 			let fd = new FormData(), ok = false;
 			fd.append('ids', albumIds.join(','));
 			try {
-				let r = await fetch(`add/${client}/${mode}`, {
+				let r = await fetch(`/add/${client}/${mode}`, {
 					method: 'POST', body: fd, signal: controller.signal
 				});
 				ok = r.ok;
