@@ -74,9 +74,10 @@ class Server():
 		return r
 
 	def _open(self, id):
-		self.qout.put(f"\x01\0{id}")
-		self.evParent.set()
-		return id
+		ok, found = self._ask(f"\x02\0{id}", timeout=10)
+		if not ok: return 'timeout', 504
+		if not found: return 'album directory not found', 404
+		return 'OK'
 
 	def _add(self, client, mode):
 		ids = self.request.form.get('ids', '')

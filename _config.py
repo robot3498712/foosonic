@@ -7,11 +7,13 @@ performance tweaks
 	searchThreads -> concurrent genre/artist search threads
 	addThreads -> concurrent add threads
 	pageSize -> results fetched per query
+	catalogDays -> days until the album catalog (-s -y -g -ar) is rebuilt in full, to catch retagged albums; also rebuilt after --scan and with -ual
 '''
 cfg.perf = {
 	'searchThreads': 3,
 	'addThreads': 5,
-	'pageSize': 1000
+	'pageSize': 1000,
+	'catalogDays': 7
 }
 
 # path to local foobar2000.exe

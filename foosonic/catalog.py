@@ -12,15 +12,16 @@ from time import time
 from concurrent.futures import ThreadPoolExecutor
 from foosonic.query import norm
 
-MAX_AGE = 86400   # s; full rebuild when older (catches retagged albums; --updatealbums for at once)
+MAX_AGE = 604800  # s (1 week), default; full rebuild when older (catches retagged albums; -ual for at once); cfg.perf['catalogDays']
 PAGE = 500        # albums per request
 VERSION = 1
 
 class CatalogError(Exception): pass
 
 class AlbumCatalog:
-	def __init__(self, conn, path, threads=4):
+	def __init__(self, conn, path, threads=4, maxAge=MAX_AGE):
 		self.conn, self.path, self.threads = conn, path, max(1, int(threads or 1))
+		self.maxAge = maxAge
 		self.data = None    # {'v', 'built', 'count', 'albums': {id: (id, name, artist, year, genre, created)}}
 		self.index = None   # [(record, artist_n, name_n, genre_n)]
 
@@ -103,7 +104,7 @@ class AlbumCatalog:
 		self.load()
 		count, scanning = self._scanStatus()
 		if force or not self.data or scanning \
-				or (time() - self.data.get('built', 0)) > MAX_AGE \
+				or (time() - self.data.get('built', 0)) > self.maxAge \
 				or self.data.get('count') != count:
 			return 'stale' if self.build(pbar=pbar) else 'built'
 		if self.update():

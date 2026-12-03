@@ -3,11 +3,12 @@
 ## [0.3.0] (2026-12-03)
 
 Changes since 0.2.7:
-* Combined search: `-s` `-y` `-g` and the new `-ar` work together, also as keywords (`year:` `genre:` `artist:`), with `!` to exclude. `-s` now also matches artist names. Backed by a local album catalog, refreshed daily or with `--updatealbums`.
+* Combined search: `-s` `-y` `-g` and the new `-ar` work together, also as keywords (`year:` `genre:` `artist:`), with `!` to exclude. `-s` now also matches artist names. Backed by a local album catalog, refreshed weekly (configurable), after `--scan`, or with `-ual`.
 * Accent-insensitive search (`altin gun` finds *Altın Gün*).
 * History of album lists, like in a browser: alt-left back, alt-right forward.
 * Artists picked inside the app (alt-a) show their own albums, then their tracks on other albums (compilations, guest spots).
-* Web app: filter field, select all, cover preview on hover, clearer action bar, faster loading.
+* Web app: filter field, select all, cover preview on hover, foobar-style action bar, faster loading.
+* Cache updates renamed for consistency and combinable: `-ug` genres, `-uar` artists (was `-ua`), `-ual` albums, `-uall` all three. Genre and artist lists are also refreshed after `--scan`.
 
 Fixes:
 * Albums or songs with the same name could be missing from search results, genre and artist lists, and sessions.
@@ -63,7 +64,7 @@ Matching is case-insensitive and ignores accents, so plain ASCII finds accented 
 
 This is only a partial transliteration. Non-Latin scripts (Cyrillic, Greek, CJK, ...) are not transliterated: *Кино* is found by `кино`, but not by `kino`. The same rules apply to the filter in the web app.
 
-Album searches use a local catalog (cache/albums.obj). It picks up added and removed albums on every search, and is rebuilt after `--scan` and at least once a day. Run `--updatealbums` after retagging to see the changes at once.
+Album searches use a local catalog (cache/albums.obj). It picks up added and removed albums on every search, and is rebuilt after `--scan` and at least once a week (`catalogDays` in _config.py). Run `-ual` after retagging to see the changes at once (`-uall` updates the genre and artist lists as well).
 
 
 ### Technical notes

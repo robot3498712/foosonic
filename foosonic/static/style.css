@@ -274,7 +274,7 @@ select#ctrl-select {
 	padding: 48px 0;
 }
 
-/* floating action bar for selected albums */
+/* floating action bar for selected albums; foobar-style toolbar: flat grey, square corners, etched separators */
 .foo-container {
 	position: fixed;
 	left: 50%;
@@ -285,52 +285,77 @@ select#ctrl-select {
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: center;
-	gap: 8px 18px;
+	gap: 6px 0;
 	width: max-content;
 	max-width: calc(100% - 2 * var(--gap));
-	padding: 10px 14px;
-	/* inverted against the page so it stands out: dark bar by day, light bar by night */
-	--bar-bg: #26262a;
-	--bar-text: #f2f2ee;
-	--bar-muted: #a9a9a3;
-	--bar-line: rgba(255, 255, 255, .2);
-	--bar-btn: rgba(255, 255, 255, .08);
-	--bar-btn-hover: rgba(255, 255, 255, .16);
-	--remote-rgb: 110, 185, 245;
-	--local-rgb: 140, 210, 135;
+	padding: 6px 7px;
+	font: 14px/1.3 "Segoe UI", Tahoma, system-ui, sans-serif;
+	--bar-bg: #f0f0f0;
+	--bar-text: #1a1a1a;
+	--bar-muted: #555;
+	--bar-frame: #a0a0a0;
+	--bar-shadow: rgba(0, 0, 0, .14);
+	--bar-sep: #c8c8c8;
+	--bar-etch: #fff;
+	--bar-btn: #fdfdfd;
+	--bar-btn-line: #adadad;
+	--bar-btn-down: #cce4f7;
+	/* the two foobar targets: label, icon and button hover in their own color */
+	--remote: #0063b1;
+	--remote-hover: #0078d7;
+	--remote-tint: #e5f1fb;
+	--local: #2e7d32;
+	--local-hover: #43a047;
+	--local-tint: #e8f5e9;
 	background: var(--bar-bg);
 	color: var(--bar-text);
-	border: 1px solid var(--bar-line);
-	border-radius: 12px;
-	box-shadow: 0 10px 32px rgba(0, 0, 0, .35), 0 2px 8px rgba(0, 0, 0, .2);
-	animation: bar-in .22s ease-out;
+	border: 1px solid var(--bar-frame);
+	border-radius: 0;
+	box-shadow: 2px 2px 0 var(--bar-shadow);
+	animation: bar-in .18s ease-out;
 }
 html.dark .foo-container {
-	--bar-bg: #ecece8;
-	--bar-text: #1c1c1a;
-	--bar-muted: #5c5c57;
-	--bar-line: rgba(0, 0, 0, .18);
-	--bar-btn: rgba(0, 0, 0, .05);
-	--bar-btn-hover: rgba(0, 0, 0, .1);
-	--remote-rgb: 25, 105, 175;
-	--local-rgb: 40, 120, 45;
+	--bar-bg: #202020;
+	--bar-text: #e6e6e6;
+	--bar-muted: #9a9a9a;
+	--bar-frame: #555;
+	--bar-shadow: rgba(0, 0, 0, .45);
+	--bar-sep: #3a3a3a;
+	--bar-etch: #111;
+	--bar-btn: #2d2d2d;
+	--bar-btn-line: #4a4a4a;
+	--bar-btn-down: #1f3a52;
+	--remote: #6cb6f5;
+	--remote-hover: #3d8fd6;
+	--remote-tint: #1f3a52;
+	--local: #7fcf84;
+	--local-hover: #4caf50;
+	--local-tint: #1e3a20;
 }
 @media (prefers-color-scheme: dark) {
 	html:not(.light) .foo-container {
-		--bar-bg: #ecece8;
-		--bar-text: #1c1c1a;
-		--bar-muted: #5c5c57;
-		--bar-line: rgba(0, 0, 0, .18);
-		--bar-btn: rgba(0, 0, 0, .05);
-		--bar-btn-hover: rgba(0, 0, 0, .1);
-		--remote-rgb: 25, 105, 175;
-		--local-rgb: 40, 120, 45;
+		--bar-bg: #202020;
+		--bar-text: #e6e6e6;
+		--bar-muted: #9a9a9a;
+		--bar-frame: #555;
+		--bar-shadow: rgba(0, 0, 0, .45);
+		--bar-sep: #3a3a3a;
+		--bar-etch: #111;
+		--bar-btn: #2d2d2d;
+		--bar-btn-line: #4a4a4a;
+		--bar-btn-down: #1f3a52;
+		--remote: #6cb6f5;
+		--remote-hover: #3d8fd6;
+		--remote-tint: #1f3a52;
+		--local: #7fcf84;
+		--local-hover: #4caf50;
+		--local-tint: #1e3a20;
 	}
 }
 @keyframes bar-in {
 	from {
 		opacity: 0;
-		transform: translateX(-50%) translateY(16px);
+		transform: translateX(-50%) translateY(10px);
 	}
 	to {
 		opacity: 1;
@@ -338,42 +363,60 @@ html.dark .foo-container {
 	}
 }
 .foo-container .btn {
+	font: inherit;
+	height: 30px;
+	padding: 0 13px;
+	margin: 0 1px;
+	border-radius: 2px;
 	background: var(--bar-btn);
 	color: var(--bar-text);
-	border-color: var(--bar-line);
+	border: 1px solid var(--bar-btn-line);
+	/* hover/press colors; targets override */
+	--h: var(--remote-hover);
+	--ht: var(--remote-tint);
 }
 .foo-container .btn:hover {
-	background: var(--bar-btn-hover);
-	border-color: var(--accent);
+	background: var(--ht);
+	border-color: var(--h);
 }
-.foo-container .group {
+.foo-container .btn:active {
+	background: var(--bar-btn-down);
+	border-color: var(--h);
+}
+.foo-container .btn:focus-visible {
+	outline: 1px dotted var(--bar-text);
+	outline-offset: -4px;
+}
+/* groups separated by an etched line */
+.foo-container > * {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	padding: 0 9px;
+}
+.foo-container > * + * {
+	border-left: 1px solid var(--bar-sep);
+	box-shadow: inset 1px 0 var(--bar-etch);
 }
 .foo-container .group-label {
-	color: var(--bar-muted);
-	font-size: 13px;
-}
-/* the two foobar targets: own color, icon and box each */
-.foo-container .target {
-	--t: var(--local-rgb);
-	gap: 10px;
-	padding: 4px 4px 4px 10px;
-	border-radius: 9px;
-	border: 1px solid rgba(var(--t), .5);
-	background: rgba(var(--t), .14);
-}
-.foo-container .target-remote {
-	--t: var(--remote-rgb);
-}
-.foo-container .target .group-label {
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	color: rgb(var(--t));
-	font-weight: 600;
+	padding: 0 7px 0 3px;
 	white-space: nowrap;
+}
+.foo-container .target {
+	--t: var(--local);
+}
+.foo-container .target-remote {
+	--t: var(--remote);
+}
+.foo-container .target .group-label {
+	color: var(--t);
+	font-weight: 600;
+}
+.foo-container .target-local .btn {
+	--h: var(--local-hover);
+	--ht: var(--local-tint);
 }
 .foo-container .target svg {
 	width: 17px;
@@ -390,26 +433,9 @@ html.dark .foo-container {
 .foo-container .seg {
 	display: flex;
 }
-.foo-container .seg .btn {
-	border-radius: 0;
-}
-.foo-container .seg .btn:first-child {
-	border-radius: 6px 0 0 6px;
-}
-.foo-container .seg .btn:last-child {
-	border-radius: 0 6px 6px 0;
-	margin-left: -1px;
-}
-.foo-container .seg .btn:hover {
-	position: relative; /* hover border above the neighbour's */
-}
 #foo-count {
 	font-weight: 600;
-	font-size: 14px;
-	padding: 3px 10px;
-	border-radius: 999px;
-	background: var(--accent);
-	color: var(--on-accent);
+	padding: 0 10px 0 5px;
 	white-space: nowrap;
 }
 body.selecting #container {

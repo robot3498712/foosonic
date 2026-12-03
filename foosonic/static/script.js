@@ -595,7 +595,22 @@ document.addEventListener("DOMContentLoaded", function(event) {
 	});
 
 	$('#foo-open').click(function() {
-		if (albumIds.length) $.get(`open/${encodeURIComponent(albumIds[0])}`);
+		if (busy || !albumIds.length) return;
+		(async function() {
+			busy = true;
+			showWait();
+			const controller = new AbortController();
+			const timer = setTimeout(() => controller.abort(), 15000); // server gives up after 10s
+			try {
+				let r = await fetch(`open/${encodeURIComponent(albumIds[0])}`, {signal: controller.signal});
+				if (!r.ok) alert(`open dir failed: ${r.status} ${await r.text()}`);
+			} catch (error) {
+				alert("request error or timeout");
+			}
+			clearTimeout(timer);
+			showWait(true);
+			busy = false;
+		})();
 	});
 
 	$('#foo-close').click(onCloseFoo);

@@ -668,7 +668,8 @@ def getSearch(query, _size, _all=False):
 	else: print("no result")
 
 def getCatalog():
-	return catalog.AlbumCatalog(_state.connector.conn, os.path.join(sd, 'cache', 'albums.obj'), cfg.perf['searchThreads'])
+	return catalog.AlbumCatalog(_state.connector.conn, os.path.join(sd, 'cache', 'albums.obj'), cfg.perf['searchThreads'],
+		maxAge=float(cfg.perf.get('catalogDays', 7)) * 86400)
 
 def refreshCatalog(cat, force=False):
 	''' returns True if the catalog can be used; never prints exception text (may contain the request url) '''
@@ -926,6 +927,8 @@ def scan(start=True, progr=False):
 		if not r['scanStatus']['scanning']: r = _state.connector.conn.startScan()
 		# a scan may retag albums without changing the item count: rebuild the album catalog on next use
 		getCatalog().invalidate()
+		# and the genre and artist lists (new genres, artists, album counts)
+		staleCache('genres.obj', 'artists.obj')
 		if progr:
 			fc = lambda r: f"{r['scanStatus']['count']} <- {r['scanStatus']['count']-sc}" if r['scanStatus']['count'] > sc else sc
 			fs = lambda r: f"scanning: {r['scanStatus']['scanning']} | count: {fc(r)}"
@@ -1045,6 +1048,7 @@ def updateGenres():
 			_state.choices.append(Choice(itm['value'], name=f"{itm['value']} ({itm['albumCount']})"))	
 		with open(os.path.join(sd, './cache/genres.obj'), mode="wb") as f:
 			pickle.dump(_state.choices, f)
+		staleIfScanning('genres.obj')
 
 def updateArtists():
 	r = _state.connector.conn.getArtists()
@@ -1053,6 +1057,19 @@ def updateArtists():
 			_state.choices.append(Choice(artist['id'], name=f"{artist['name']}"))
 	with open(os.path.join(sd, './cache/artists.obj'), mode="wb") as f:
 		pickle.dump(_state.choices, f)
+	staleIfScanning('artists.obj')
+
+def staleCache(*names):
+	''' mark genre/artist caches outdated (mtime 0): used until then, updated on next use (listGenres, listArtists) '''
+	for name in names:
+		path = os.path.join(sd, 'cache', name)
+		if os.path.isfile(path): os.utime(path, (0, 0))
+
+def staleIfScanning(name):
+	''' an update during a server scan may miss what is still being scanned: update again on next use '''
+	try:
+		if _state.connector.conn.getScanStatus()['scanStatus']['scanning']: staleCache(name)
+	except Exception: pass
 
 
 ''' --------------- processing ---------------
@@ -1142,6 +1159,15 @@ def show(fn):
 				opendir(getAlbumPathById(alId))
 			except:
 				opendir(getAlbumPathById(state.alId))
+		elif r.startswith("\x02\0"):
+			# web app: open dir and reply whether it was found
+			try:
+				path = getAlbumPathById((r.split("\0"))[1])
+				ok = bool(path) and os.path.isdir(path)
+				if ok: opendir(path)
+			except Exception:
+				ok = False
+			qout.put(ok)
 		elif r.startswith("\x07"):
 			try:
 				alId = (r.split("\0"))[1]
@@ -1242,9 +1268,10 @@ def main():
 	parser.add_argument('-i', '--details', help='print details via id', required=False)
 	parser.add_argument('-m', '--mode', help='set mode: stream | fs', required=False)
 	parser.add_argument('-r', '--radio', help='select radio station', action='store_true', required=False)
-	parser.add_argument('-ug', '--updategenres', help='update genre cache', action='store_true', required=False)
-	parser.add_argument('-ua', '--updateartists', help='update artist cache', action='store_true', required=False)
-	parser.add_argument('--updatealbums', help='rebuild the album catalog used by -s -y -g -ar (run after retagging; otherwise rebuilt daily)', action='store_true', required=False)
+	parser.add_argument('-ug', '--updategenres', help='update genre cache (otherwise updated monthly and after --scan)', action='store_true', required=False)
+	parser.add_argument('-uar', '--updateartists', help='update artist cache (otherwise updated monthly and after --scan)', action='store_true', required=False)
+	parser.add_argument('-ual', '--updatealbums', help='rebuild the album catalog used by -s -y -g -ar (run after retagging; otherwise rebuilt after --scan and every catalogDays in _config.py, default 7)', action='store_true', required=False)
+	parser.add_argument('-uall', '--updateall', help='update all of the above: genres, artists, albums', action='store_true', required=False)
 	parser.add_argument('-gg', '--genres', help='list genres', action='store_true', required=False)
 	parser.add_argument('-aa', '--artists', help='list artists', action='store_true', required=False)
 	parser.add_argument('-ss', '--sessions', help='list sessions', action='store_true', required=False)
@@ -1323,24 +1350,14 @@ def main():
 		_state.call.append(lambda: add(args['add'].split(',')))
 		dispatch(man=False, exit=True)
 
-	if args['updategenres']:
-		print("updating genres..")
-		_state.call.append(lambda: updateGenres())
-		dispatch(man=False, exit=False)
-		print("done")
-		sys.exit(0)
-
-	if args['updateartists']:
-		print("updating artists..")
-		_state.call.append(lambda: updateArtists())
-		dispatch(man=False, exit=False)
-		print("done")
-		sys.exit(0)
-
-	if args['updatealbums']:
-		print("updating albums..")
-		_state.call.append(lambda: updateAlbums())
-		dispatch(man=False, exit=False)
+	# cache updates: any combination of -ug -uar -ual, or -uall; runs all requested, then exits
+	updates = [(label, fn) for key, label, fn in (('updategenres', 'genres', updateGenres), ('updateartists', 'artists', updateArtists), ('updatealbums', 'albums', updateAlbums)) if args[key] or args['updateall']]
+	if updates:
+		for label, fn in updates:
+			print(f"updating {label}..")
+			_state.choices = [] # updateGenres/updateArtists append to it
+			_state.call.append(fn)
+			dispatch(man=False, exit=False)
 		print("done")
 		sys.exit(0)
 
