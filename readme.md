@@ -1,6 +1,20 @@
 # foosonic
 
-## [0.2.7] (2024-06-07)
+## [0.3.0] (2026-12-03)
+
+Changes since 0.2.7:
+* Combined search: `-s` `-y` `-g` and the new `-ar` work together, also as keywords (`year:` `genre:` `artist:`), with `!` to exclude. `-s` now also matches artist names. Backed by a local album catalog, refreshed daily or with `--updatealbums`.
+* Accent-insensitive search (`altin gun` finds *Altın Gün*).
+* History of album lists, like in a browser: alt-left back, alt-right forward.
+* Artists picked inside the app (alt-a) show their own albums, then their tracks on other albums (compilations, guest spots).
+* Web app: filter field, select all, cover preview on hover, clearer action bar, faster loading.
+
+Fixes:
+* Albums or songs with the same name could be missing from search results, genre and artist lists, and sessions.
+* Adding to a session could duplicate its songs.
+* Genres picked inside the app were cut to the `-l` list size; they are now listed in full.
+* The genre and artist lists no longer open with the album list's filter text.
+* Remote: compression of the playlist removed, as foobar2000 doesn't support it.
 
 
 ### Dependencies & preconditions
@@ -25,15 +39,31 @@ While modern desktop apps such as Sonixd look nice and work well enough, there a
 
 **foosonic** on the contrary provides
 * Interactive cli based on prompts listing choices, i.e. albums.
-* Search and lookup options including year and genre.
+* Search and lookup options including year, genre and artist, combinable (see Search below).
 * Add to foobar, or remote foobar via foo_httpcontrol extension.
 * Stream albums, or add playlists based on filesystem paths.
 * Session management (playlists, in other words).
-* Web app with a subset of features, displaying cover art.
+* History of album lists, like in a web browser: alt-left back, alt-right forward. In the genre, artist, radio and session lists alt-left returns to the album list. The last 20 lists are kept in memory (not across restarts), each with its cursor position and filter text. Sessions are re-read when returned to.
+* Web app with a subset of features, displaying cover art: filter, select all, hover preview, add to foobar.
 
 [wiki](https://github.com/robot3498712/foosonic/wiki/foosonic-wiki) with sample images.
 
 Edit _config.py to get started. alt-h to display manual.
+
+
+### Search
+
+`-s` `-y` `-g` `-ar` can be combined, e.g. `-s floyd -y 70s`, `-g "rock,!psych" -y 1975-1985`, or as keywords: `-s "wall year:1975-1985 genre:rock"`. See `--help`.
+
+`-l` sets the list size for the start list (newest, random; default 25) and for `-s` `-y` `-g` `-ar` results (default all). Results are sorted before the cut, so `-g rock -l 50` lists the first 50 alphabetically. Genres and artists picked inside the app (alt-g, alt-a) are always listed in full.
+
+Matching is case-insensitive and ignores accents, so plain ASCII finds accented names and vice versa:
+* `motley crue` finds *Mötley Crüe*, `altin gun` finds *Altın Gün*, `agaetis` finds *Ágætis*.
+* Some Latin letters are mapped explicitly: æ œ ß ø ł đ ð þ ı ħ ŧ ŋ, plus the Catalan middle dot (`collectiu` finds *Col·lectiu*). Ligatures such as ĳ ǆ ǉ ǌ ﬁ are split into their letters.
+
+This is only a partial transliteration. Non-Latin scripts (Cyrillic, Greek, CJK, ...) are not transliterated: *Кино* is found by `кино`, but not by `kino`. The same rules apply to the filter in the web app.
+
+Album searches use a local catalog (cache/albums.obj). It picks up added and removed albums on every search, and is rebuilt after `--scan` and at least once a day. Run `--updatealbums` after retagging to see the changes at once.
 
 
 ### Technical notes
@@ -46,18 +76,8 @@ Edit _config.py to get started. alt-h to display manual.
 
 ### Future plans, pending features & issues
 
-* Feature: Augment webapp
-    * search / filter
-    * style tweaks
-
-* Feature: Search refinements
-	* such as combinations, for example: query AND year_range AND genre
-
 * Feature: Dynamic sessions
     * Store originating queries and implement automatic updates.
-
-* Feature: History (a-left)
-    * Similar to history in webbrowser; possibly requires caching implementation.
 
 * Bugs / Known issues
     * Minimal exception handling (py-sonic errors not dealt with yet)

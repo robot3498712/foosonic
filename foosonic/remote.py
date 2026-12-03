@@ -13,19 +13,20 @@ class Server(Thread):
 		Thread.__init__(self)
 		import logging, click
 		from flask import Flask, send_file, after_this_request
-		from flask_compress import Compress
 		from werkzeug.serving import make_server
 
 		self.state, self.e = state, e
 		self.after_this_request, self.send_file = after_this_request, send_file
 
 		app = Flask(__name__)
-		compress = Compress()
-
 		app.route('/cache/playlist.m3u8')(self._serve)
 
-		compress.init_app(app)
-		app.config['COMPRESS_MIMETYPES'].append('application/mpegurl')
+		# compression disabled: foobar2000 (2.1.4) sends no Accept-Encoding and does not decode a gzip playlist sent anyway.
+		# should a client support it: config must be set before Compress() reads it, and send_file streams, which excludes gzip by default
+		# from flask_compress import Compress
+		# app.config['COMPRESS_MIMETYPES'] = ['application/mpegurl']
+		# app.config['COMPRESS_ALGORITHM_STREAMING'] = ['gzip', 'deflate']
+		# Compress(app)
 		self.server = make_server(host=state.server['remote']['listen'], port=state.server['remote']['port'], app=app)
 		self.ctx = app.app_context()
 		self.ctx.push()

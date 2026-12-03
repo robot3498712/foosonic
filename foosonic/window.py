@@ -31,7 +31,8 @@ shift-tab\t\tselect/move up
 arrow*\t\tmove | pager
 pos1\t\tmove to top
 end\t\tmove to end
-alt-left\t\tback/reload
+alt-left\t\tback (previous list) / reload; in genres, artists, radio, sessions: back to the album list
+alt-right\t\tforward (next list)
 alt-g\t\tgenres
 alt-s\t\tsessions
 alt-r\t\tradio

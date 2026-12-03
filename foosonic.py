@@ -17,6 +17,9 @@ class _State:
 		self.choices = []
 		self.sessions = []
 		self.alProp = []
+		self.back = deque(maxlen=20)   # history: album list views, see histTrack()
+		self.fwd = deque(maxlen=20)
+		self.shown = None
 
 class State:
 	def __init__(self):
@@ -29,6 +32,7 @@ class State:
 		self.alId = None
 		self.sess = None
 		self.sig = None
+		self.typed = None   # filter text when leaving the album list via alt-left / alt-right
 
 class Page:
 	def __init__(self, key, size, pbar=None):
@@ -205,21 +209,71 @@ def dlgAction(ids=[]):
 			_state.call.append(lambda: dlgMode())
 
 
+''' --------------- history ---------------
+album list views kept in memory, like a browser: alt-left back, alt-right forward (album list only) '''
+
+def histEntry():
+	return {'choices': _state.choices, 'numRes': state.numRes, 'type': state.type, 'ltype': state.ltype,
+		'sess': state.sess, 'idx': state.selChoiceIdx, 'fuzzy': state.fuzzy.get(state.type)}
+
+def histTrack():
+	''' on entering listAlbums(): a different list than the one shown last is a new view '''
+	if _state.shown is not None and _state.choices is _state.shown['choices']: return
+	if _state.shown is not None:
+		_state.back.append(_state.shown)
+		_state.fwd.clear()
+	_state.shown = histEntry()
+
+def histLoad(e):
+	''' sessions may have been trimmed meanwhile: re-read; False if removed or empty '''
+	if e['type'] != 'session': return True
+	try: e['choices'] = sessLoad(e['sess'])['choices']
+	except Exception: return False
+	e['numRes'] = len(e['choices'])
+	return e['numRes'] > 0
+
+def histSet(e):
+	_state.choices, _state.shown = e['choices'], e
+	state.numRes, state.type, state.ltype, state.sess = e['numRes'], e['type'], e['ltype'], e['sess']
+	state.selChoiceIdx = min(e['idx'], len(e['choices']) - 1)
+	state.fuzzy[e['type']] = e['fuzzy']
+
+def histGo(src, dst):
+	''' restore the latest view from src (back or forward), the current one goes to dst; False if there is none '''
+	while len(src):
+		e = src.pop()
+		if not histLoad(e): continue
+		if _state.shown is not None:
+			_state.shown['fuzzy'] = state.typed # filter text as typed when leaving
+			dst.append(_state.shown)
+		histSet(e)
+		return True
+	return False
+
+def histReturn():
+	''' alt-left in genres / artists / radio / sessions: back to the last album list; False if there is none '''
+	if _state.shown is None: return False
+	if histLoad(_state.shown):
+		histSet(_state.shown)
+	else:
+		_state.shown = None
+		if not histGo(_state.back, _state.fwd): return False
+	_state.call.append(lambda: listAlbums())
+	return True
+
+
 ''' --------------- list views ---------------  '''
 
 def listSessions():
 	state.type = 'session'
 	if not len(_state.sessions):
-		for fname in sorted(glob(sd + './cache/sess.*'), key=os.path.getmtime, reverse=True):
-			with open(fname, mode="rb") as f: sess = pickle.load(f)
-			_state.sessions.append(Choice(fname,
-				name=f"{sess['name'].ljust(70)}{strftime('%Y-%m-%d %H:%M:%S', localtime(int((fname.split('.'))[-2])))}"
-			))
+		_state.sessions = sessList()
 	if not len(_state.sessions):
 		print("no sessions")
 	else:
 		show(prompt.listSessions)
 		if state.sig == "\x08":
+			if histReturn(): return clear()
 			if not len(_state.choices): return
 			state.type = state.ltype
 			clear()
@@ -241,20 +295,15 @@ def listSessions():
 		if state.sig == "\x26":
 			fp = state.selChoice
 			_state.call.append(lambda: listSessions())
-			with open(fp, mode="rb") as f: sess = pickle.load(f)
+			sess = sessLoad(fp)
 			state.fuzzy['session'] = sess['name']
 			show(prompt.nameSession)
 			if state.sig != "\x08":
 				_state.sessions, state.fuzzy['session'] = [], None
-				with open(fp, mode="wb") as f:
-					pickle.dump({
-						'name': state.selChoice,
-						'choices': sess['choices']
-					}, f)
+				sessSave(fp, state.selChoice, sess['choices'])
 			return clear()
 
-		with open(state.selChoice, mode="rb") as f: sess = pickle.load(f)
-		_state.choices = sess['choices']
+		_state.choices = sessLoad(state.selChoice)['choices']
 		if numRes := len(_state.choices):
 			state.numRes = numRes
 			state.sess = state.selChoice
@@ -274,6 +323,7 @@ def listStations():
 		return
 
 	if state.sig == "\x08":
+		histReturn()
 		return clear()
 
 	if state.sig == "\x1D":
@@ -288,8 +338,10 @@ def listStations():
 	_state.call.append(lambda: dlgAction())
 
 def listAlbums():
+	histTrack()
 	tWeb()
 	show(prompt.listAlbums)
+	_state.shown.update(idx=state.selChoiceIdx, fuzzy=state.fuzzy.get(state.type))
 
 	if state.sig == "\x06":
 		alIDs = state.selChoice
@@ -301,8 +353,14 @@ def listAlbums():
 			return _state.call.append(lambda: dlgMode())
 		return
 
-	if state.sig == "\x08":
+	if state.sig == "\x08": # back; without history: reload
 		clear()
+		histGo(_state.back, _state.fwd)
+		return _state.call.append(lambda: listAlbums())
+
+	if state.sig == "\x18": # forward
+		clear()
+		histGo(_state.fwd, _state.back)
 		return _state.call.append(lambda: listAlbums())
 
 	if state.sig == "\x1D":
@@ -322,6 +380,7 @@ def listAlbums():
 
 	if state.sig == "\x15":
 		if trimSession():
+			_state.shown['choices'] = _state.choices # same view, not a new history entry
 			return _state.call.append(lambda: listAlbums())
 		return _state.call.append(lambda: listSessions())
 
@@ -340,6 +399,7 @@ def listGenres():
 		show(prompt.listGenres)
 
 		if state.sig == "\x08":
+			if histReturn(): return clear()
 			return _state.call.append(lambda: listGenres())
 
 		if state.sig == "\x2D":
@@ -351,7 +411,8 @@ def listGenres():
 		if state.sig == "\x1F":
 			return _state.call.append(lambda: listSessions())
 
-		_state.call.append(lambda: getAlbumsByGenres(state._size))
+		# always the whole genre: -l applies to the startup list and cli searches; a cut here would keep an alphabetical slice
+		_state.call.append(lambda: getAlbumsByGenres(sys.maxsize))
 
 def listArtists():
 	state.type, state.ltype, _state.choices = 'album', 'artist', []
@@ -366,6 +427,7 @@ def listArtists():
 		show(prompt.listArtists)
 
 		if state.sig == "\x08":
+			if histReturn(): return clear()
 			return _state.call.append(lambda: listArtists())
 
 		if state.sig == "\x1D":
@@ -406,10 +468,9 @@ def getAlbumsByYear(query, _size):
 	with tqdm(desc='Year') as pbar:
 		Page('albumList', _size, pbar=pbar).fetch(_state.connector.conn.getAlbumList, 'byYear', fromYear=_fromYear, toYear=_toYear)
 	for album in _state._data['albumList']['album']:
-		alDict[f"{album['artist']}/{album['title']}"] = album['id']
+		alDict[(f"{album['artist']}/{album['title']}", album['id'])] = album['id']
 	del _state._data
-	for key in sorted(alDict.keys()):
-		_state.choices.append(Choice(alDict[key], name=key))
+	_state.choices.extend(joinChoices(alDict, {}))
 	if numRes := len(_state.choices):
 		state.numRes = numRes
 		_state.call.append(lambda: listAlbums())
@@ -428,11 +489,10 @@ def getAlbumsByGenres(_size):
 		list(tqdm(_state.tpe.map(tGetAlbumsByGenreP, state.selChoice), total=len(state.selChoice), desc='Genre'))
 	for album in _state._data['albumList']['album']:
 		if album['id'] in _state.seen: continue
-		alDict[f"{album['artist']}/{album['title']}"] = album['id']
+		alDict[(f"{album['artist']}/{album['title']}", album['id'])] = album['id']
 		_state.seen.add(album['id'])
 	del _state._data
-	for key in sorted(alDict.keys()):
-		_state.choices.append(Choice(alDict[key], name=key))
+	_state.choices.extend(joinChoices(alDict, {}))
 	if numRes := len(_state.choices):
 		state.numRes = numRes
 		_state.call.append(lambda: listAlbums())
@@ -440,28 +500,53 @@ def getAlbumsByGenres(_size):
 	else:
 		_state.call.append(lambda: listGenres())
 
+def artistIds(item):
+	''' ids of the (album) artists of an album or song '''
+	return {str(item.get('artistId'))} | {str(a.get('id')) for a in item.get('artists', [])}
+
+def tGetAlbum(id):
+	try: return _state.connector.conn.getAlbum(id)['album']
+	except Exception: return {}
+
 def getAlbumsByArtists(_size):
-	state.selChoiceIdx, _state.choices, _state.seen, alDict, _state._data = -1, [], set(), {}, {}
+	'''
+	albums of the picked artists; after the separator their tracks on other albums (compilations, guest spots),
+	labelled album / year / artist - title like the songs of a search; an album without such a track is listed itself
+	'''
+	state.selChoiceIdx, _state.choices, _state.seen, alDict, songDict, other, _state._data = -1, [], set(), {}, {}, [], {}
+	arIds = {str(id) for id in state.selChoice}
 
 	tGetArtistP = partial(tGetArtist, _size=_size)
 	with ThreadPoolExecutor(cfg.perf["searchThreads"]) as _state.tpe:
 		list(tqdm(_state.tpe.map(tGetArtistP, state.selChoice), total=len(state.selChoice), desc='Artist'))
 
-	# songDict concept not implemented (yet)
 	for album in _state._data['artist']['album']:
 		if album['id'] in _state.seen: continue
+		_state.seen.add(album['id'])
+		if not arIds & artistIds(album):
+			other.append(album)
+			continue
 		title = [album['artist']]
 		if 'year' in album and album['year']: title.append(f"{album['year']}")
 		title.append(album['name'])
-		alDict[' / '.join(title)] = album['id']
-		_state.seen.add(album['id'])
-
+		alDict[(' / '.join(title), album['id'])] = album['id'] # label + id: equal labels are kept both
 	del _state._data
-	for key in sorted(alDict.keys()):
-		_state.choices.append(Choice(alDict[key], name=key))
+
+	if len(other):
+		with ThreadPoolExecutor(cfg.perf["searchThreads"]) as _state.tpe:
+			details = list(tqdm(_state.tpe.map(tGetAlbum, [a['id'] for a in other]), total=len(other), desc='Appears on'))
+		for album, full in zip(other, details):
+			songs = [s for s in full.get('song', []) if arIds & artistIds(s)]
+			year = f"{album['year']}" if 'year' in album and album['year'] else None
+			if not songs:
+				songDict[(' / '.join(x for x in (album.get('artist'), year, album['name']) if x), album['id'])] = album['id']
+			for s in songs:
+				songDict[(' / '.join(x for x in (album['name'], year, f"{s.get('artist') or 'Unknown Artist'} - {s.get('title', '')}") if x), album['id'])] = album['id']
+
+	_state.choices.extend(joinChoices(alDict, songDict))
 
 	if numRes := len(_state.choices):
-		state.numRes = numRes
+		state.numRes = numRes if not len(songDict) else numRes-1
 		_state.call.append(lambda: listAlbums())
 		clear()
 	else: print("no result")
@@ -488,11 +573,10 @@ def getAlbumsByGenre(query, _size):
 				list(tqdm(_state.tpe.map(tGetAlbumsByGenreP, genreQueryList), total=_len, desc='Genre'))
 			for album in _state._data['albumList']['album']:
 				if album['id'] in _state.seen: continue
-				alDict[f"{album['artist']}/{album['title']}"] = album['id']
+				alDict[(f"{album['artist']}/{album['title']}", album['id'])] = album['id']
 				_state.seen.add(album['id'])
 	del _state._data
-	for key in sorted(alDict.keys()):
-		_state.choices.append(Choice(alDict[key], name=key))
+	_state.choices.extend(joinChoices(alDict, {}))
 	if numRes := len(_state.choices):
 		state.numRes = numRes
 		_state.call.append(lambda: listAlbums())
@@ -516,7 +600,7 @@ def getSearch(query, _size, _all=False):
 	if 'album' in _state._data['searchResult2']:
 		for album in _state._data['searchResult2']['album']:
 			if album['id'] in _state.seen: continue
-			alDict[album['title']] = album['id']
+			alDict[(album['title'], album['id'])] = album['id']
 			_state.seen.add(album['id'])
 	if 'song' in _state._data['searchResult2']:
 		for song in _state._data['searchResult2']['song']:
@@ -524,7 +608,7 @@ def getSearch(query, _size, _all=False):
 			title = [song['album']]
 			title.append(f"{song['artist'] if 'artist' in song else 'Unknown Artist'} - {song['title']}")
 			title = ' / '.join(title)
-			songDict[title] = song['parent']
+			songDict[(title, song['parent'])] = song['parent']
 			_state.seen.add(song['parent'])
 	if 'artist' in _state._data['searchResult2']:
 		for artist in _state._data['searchResult2']['artist']:
@@ -538,7 +622,7 @@ def getSearch(query, _size, _all=False):
 			if 'year' in album and album['year']: title.append(f"{album['year']}")
 			if 'artist' in album and album['artist']: title.append(album['artist'])
 			title = ' / '.join(title)
-			alDict[title] = album['id']
+			alDict[(title, album['id'])] = album['id']
 			_state.seen.add(album['id'])
 	if 'song' in _state._data['searchResult3']:
 		for song in _state._data['searchResult3']['song']:
@@ -547,7 +631,7 @@ def getSearch(query, _size, _all=False):
 			if 'year' in song and song['year']: title.append(f"{song['year']}")
 			title.append(f"{song['artist'] if 'artist' in song else 'Unknown Artist'} - {song['title']}")
 			title = ' / '.join(title)
-			songDict[title] = song['parent']
+			songDict[(title, song['parent'])] = song['parent']
 			_state.seen.add(song['parent'])
 	if 'artist' in _state._data['searchResult3']:
 		for artist in _state._data['searchResult3']['artist']:
@@ -566,24 +650,94 @@ def getSearch(query, _size, _all=False):
 				title.append(album['artist'])
 				if 'year' in album and album['year']: title.append(f"{album['year']}")
 				title.append(album['name'])
-				alDict[' / '.join(title)] = album['id']
+				alDict[(' / '.join(title), album['id'])] = album['id']
 			else:
 				title.append(album['name'])
 				if 'year' in album and album['year']: title.append(f"{album['year']}")
 				title.append(album['artist'])
-				songDict[' / '.join(title)] = album['id']
+				songDict[(' / '.join(title), album['id'])] = album['id']
 			_state.seen.add(album['id'])
 
 	del _state._data
-	for key in sorted(alDict.keys()):
-		_state.choices.append(Choice(alDict[key], name=key))
-	if len(songDict):
-		_state.choices.append(Separator())
-	for key in sorted(songDict.keys()):
-		_state.choices.append(Choice(songDict[key], name=key))
+	_state.choices.extend(joinChoices(alDict, songDict))
 
 	if numRes := len(_state.choices):
 		state.numRes = numRes if not len(songDict) else numRes-1
+		_state.call.append(lambda: listAlbums())
+		clear()
+	else: print("no result")
+
+def getCatalog():
+	return catalog.AlbumCatalog(_state.connector.conn, os.path.join(sd, 'cache', 'albums.obj'), cfg.perf['searchThreads'])
+
+def refreshCatalog(cat, force=False):
+	''' returns True if the catalog can be used; never prints exception text (may contain the request url) '''
+	try:
+		with tqdm(desc='Albums', unit=' pages', bar_format='{desc}: {n_fmt}{unit} [{elapsed}]') as pbar:
+			res = cat.refresh(force=force, pbar=pbar)
+	except Exception as e:
+		if not cat.data:
+			print(f"album catalog unavailable ({type(e).__name__})")
+			return False
+		print(f"album catalog refresh failed ({type(e).__name__}), using the cached albums")
+		return True
+	if res == 'stale':
+		print("note: the server is scanning, results may be incomplete; search again when the scan is done")
+	return True
+
+def updateAlbums():
+	cat = getCatalog()
+	if refreshCatalog(cat, force=True):
+		print(f"{len(cat.data['albums'])} albums")
+
+# combined search over the local album catalog: text AND year AND genre AND artist
+def getRefined(q, _size, fallback=None):
+	_state.choices, alList, songList, alIds, songIds = [], [], [], set(), set()
+	cat = getCatalog()
+	if not refreshCatalog(cat):
+		if fallback: return fallback()
+		return
+
+	for r in cat.search(q):
+		(id, name, artist, year, genre, _) = r
+		alList.append((' / '.join(x for x in (artist, str(year) if year else None, name) if x), id))
+		alIds.add(id)
+	alList.sort(key=lambda x: x[0].lower())
+	if _size < len(alList): alList = alList[:_size]
+
+	# songs: the server matches the typed text against song titles; their albums must pass the other filters
+	if q.text:
+		phrase, offset = ' '.join(q.raw), 0
+		while offset < 2000:
+			try:
+				r = _state.connector.conn.search3(phrase, artistCount=0, albumCount=0, songCount=500, songOffset=offset)
+			except Exception as e:
+				print(f"song search failed ({type(e).__name__})")
+				break
+			songs = r.get('searchResult3', {}).get('song', [])
+			for s in songs:
+				alId = str(s.get('albumId') or s.get('parent') or '')
+				if alId in alIds or alId in songIds: continue
+				if not (rec := cat.get(alId)): continue
+				if not q.filters(query.norm(rec[2]), rec[3], query.norm(rec[4])): continue
+				title = [rec[1]]
+				if rec[3]: title.append(str(rec[3]))
+				title.append(f"{s['artist'] if 'artist' in s else 'Unknown Artist'} - {s.get('title', '')}")
+				songList.append((' / '.join(title), alId))
+				songIds.add(alId)
+			if len(songs) < 500: break
+			offset += 500
+		songList.sort(key=lambda x: x[0].lower())
+
+	for name, id in alList:
+		_state.choices.append(Choice(id, name=name))
+	if len(songList):
+		_state.choices.append(Separator())
+	for name, id in songList:
+		_state.choices.append(Choice(id, name=name))
+
+	if numRes := len(_state.choices):
+		state.numRes = numRes if not len(songList) else numRes-1
 		_state.call.append(lambda: listAlbums())
 		clear()
 	else: print("no result")
@@ -655,14 +809,16 @@ def getAlbumDetailsById(id):
 
 ''' --------------- store & pipe ---------------  '''
 
-def add(ids, silent=False):
+def add(ids, silent=False, foo=None, mode=None):
+	if foo is None: foo = args['foo']
+	if mode is None: mode = args['mode']
 	_state._data, fnx, tasks, step, header, m3ufile = {}, [], [], 50, False, os.path.join(sd, f"./cache/{int(time())}.m3u8")
 	ids = deque([str(x) for x in ids if x is not None])
-	if (args['foo'] and "remote" in args['foo']): tRemote(m3ufile)
+	if (foo and "remote" in foo): tRemote(m3ufile)
 	with open(m3ufile, mode="a", encoding="utf8") as fh:	
 		for id in ids:
 			if not "://" in id:
-				if args['mode'] == "stream":
+				if mode == "stream":
 					fn = tAddAlbumByIdStream
 					if not header: header = fh.write("#EXTM3U\n")
 				else:
@@ -701,7 +857,7 @@ def add(ids, silent=False):
 	del _state._data
 	try:
 		if os.stat(m3ufile).st_size < 12: raise ValueError
-		if (args['foo'] and "remote" in args['foo']):
+		if (foo and "remote" in foo):
 			tRemote()
 		else:
 			p = Popen([cfg.foo, '/add', m3ufile])
@@ -768,6 +924,8 @@ def scan(start=True, progr=False):
 	sc = r['scanStatus']['count']
 	if start:
 		if not r['scanStatus']['scanning']: r = _state.connector.conn.startScan()
+		# a scan may retag albums without changing the item count: rebuild the album catalog on next use
+		getCatalog().invalidate()
 		if progr:
 			fc = lambda r: f"{r['scanStatus']['count']} <- {r['scanStatus']['count']-sc}" if r['scanStatus']['count'] > sc else sc
 			fs = lambda r: f"scanning: {r['scanStatus']['scanning']} | count: {fc(r)}"
@@ -781,8 +939,43 @@ def scan(start=True, progr=False):
 	from pprint import pprint
 	pprint(r, indent=1, sort_dicts=False)
 
-# tbd: streamline & remove duplicated session code (as well see listSessions())
+''' --------------- sessions ---------------
+a session file cache/sess.<created>.obj holds {'name', 'choices'}: albums, then optionally a Separator and song matches.
+within each part an entry (label + id) is kept once, sorted by label; equal labels with different ids are kept both '''
+
+def sessLoad(fname):
+	with open(fname, mode="rb") as f: return pickle.load(f)
+
+def sessSave(fname, name, choices):
+	with open(fname, mode="wb") as f: pickle.dump({'name': name, 'choices': choices}, f)
+
+def sessLabel(fname, name):
+	return f"{name.ljust(70)}{strftime('%Y-%m-%d %H:%M:%S', localtime(int((fname.split('.'))[-2])))}"
+
+def sessList():
+	''' all sessions, newest first '''
+	return [Choice(fname, name=sessLabel(fname, sessLoad(fname)['name']))
+		for fname in sorted(glob(sd + './cache/sess.*'), key=os.path.getmtime, reverse=True)]
+
+def splitChoices(choices, keep=None):
+	''' (label, id) entries of the albums and of the songs (after the separator); keep: filter '''
+	albums, songs = set(), set()
+	part = albums
+	for c in choices:
+		if not c.value: # the separator
+			part = songs
+			continue
+		if keep is None or keep(c): part.add((c.name, c.value))
+	return albums, songs
+
+def joinChoices(albums, songs):
+	''' (label, id) entries (a set, or the keys of a dict) to list choices sorted by label, songs after a separator; used by all album lists '''
+	choices = [Choice(id, name=name) for name, id in sorted(albums)]
+	if len(songs): choices.append(Separator())
+	return choices + [Choice(id, name=name) for name, id in sorted(songs)]
+
 def getSessions():
+	''' c-s in the album list: store all or the selected albums as a new session, or add them to one '''
 	state.type, _state.sessions, alIds = state.ltype, [], state.selChoice
 
 	_state.call.append(lambda: listAlbums())
@@ -792,117 +985,45 @@ def getSessions():
 	selected = True if state.selChoice == 'selected' else False
 	args['sessmode'] = state.selChoice
 
-	for fname in sorted(glob(sd + './cache/sess.*'), key=os.path.getmtime, reverse=True):
-		with open(fname, mode="rb") as f: sess = pickle.load(f)
-		_state.sessions.append(Choice(fname,
-			name=f"{sess['name'].ljust(70)}{strftime('%Y-%m-%d %H:%M:%S', localtime(int((fname.split('.'))[-2])))}"
-		))
-	if not len(_state.sessions):
-		show(prompt.nameSession)
+	_state.sessions = sessList()
+	if len(_state.sessions):
+		show(prompt.listSessions)
 		if state.sig == "\x08":
 			return clear()
-		makeSession(selected, alIds)
-	else:
-		show(prompt.listSessions)
-		if state.sig == "\x2B":
-			show(prompt.nameSession)
-			if state.sig == "\x08":
-				return clear()
-			makeSession(selected, alIds)
-		elif state.sig == "\x08":
-			clear()
-		else:
-			expandSession(selected, alIds)
+		if state.sig != "\x2B": # a session picked; c-a: new one
+			return expandSession(selected, alIds)
+	show(prompt.nameSession)
+	if state.sig == "\x08":
+		return clear()
+	makeSession(selected, alIds)
 
 def trimSession():
-	with open(state.sess, mode="rb") as f: sess = pickle.load(f)
-	alDict, songDict, sep = {}, {}, False
-	for choice in sess['choices']:
-		if sep:
-			if choice.value not in state.selChoice:
-				songDict[choice.name] = choice.value
-			continue
-		try:
-			if not choice.value: raise ValueError
-			if choice.value not in state.selChoice:
-				alDict[choice.name] = choice.value
-		except:
-			sep = True
-
-	if not len(alDict) and not len(songDict):
+	''' delete in a session: remove the selected entries; False if nothing is left (the session is removed) '''
+	sess = sessLoad(state.sess)
+	albums, songs = splitChoices(sess['choices'], keep=lambda c: c.value not in state.selChoice)
+	if not len(albums) and not len(songs):
 		_state.sessions = []
 		os.remove(state.sess)
 		return False
-
-	_state.choices = []
-	for key in sorted(alDict.keys()):
-		_state.choices.append(Choice(alDict[key], name=key))
-	if len(songDict):
-		_state.choices.append(Separator())
-	for key in sorted(songDict.keys()):
-		_state.choices.append(Choice(songDict[key], name=key))
-
-	with open(state.sess, mode="wb") as f:
-		pickle.dump({
-			'name': sess['name'],
-			'choices': _state.choices
-		}, f)
+	_state.choices = joinChoices(albums, songs)
+	sessSave(state.sess, sess['name'], _state.choices)
 	return True
 
 def expandSession(selected=False, alIds=[]):
-	with open(state.selChoice, mode="rb") as f: sess = pickle.load(f)
-	alDict, songDict, sep = {}, {}, False
-	for choice in sess['choices']:
-		if sep:
-			songDict[choice.name] = choice.value
-			continue
-		try:
-			if not choice.value: raise ValueError
-			alDict[choice.name] = choice.value
-		except:
-			sep = True
+	''' add the list shown (all or the selected) to the session picked '''
+	sess = sessLoad(state.selChoice)
+	sessSave(state.selChoice, sess['name'], getSessionChoices(*splitChoices(sess['choices']), selected, alIds))
 
-	with open(state.selChoice, mode="wb") as f:
-		pickle.dump({
-			'name': sess['name'],
-			'choices': getSessionChoices(alDict, songDict, selected, alIds)
-		}, f)
-
-def getSessionChoices(alDict={}, songDict={}, selected=False, alIds=[]):
-	sep, i = False, -1
-	for choice in _state.choices:
-		i += 1
-		if sep:
-			if not choice.name in songDict:
-				if not selected or choice.value in alIds:
-					songDict[choice.name] = choice.value
-		try:
-			if not choice.value: raise ValueError
-			if not choice.name in alDict:
-				if not selected or choice.value in alIds:
-					alDict[choice.name] = choice.value
-		except:
-			sep = True
-
-	choices = []
-	for key in sorted(alDict.keys()):
-		choices.append(Choice(alDict[key], name=key))
-	if len(songDict):
-		choices.append(Separator())
-	for key in sorted(songDict.keys()):
-		choices.append(Choice(songDict[key], name=key))
-	return choices
+def getSessionChoices(albums=frozenset(), songs=frozenset(), selected=False, alIds=[]):
+	''' the list shown (all, or the selected only) merged with albums / songs (entries of a session) '''
+	keep = (lambda c: c.value in alIds) if selected else None
+	al, so = splitChoices(_state.choices, keep)
+	return joinChoices(albums | al, songs | so)
 
 def makeSession(selected=False, alIds=[]):
 	fname = os.path.join(sd, f"./cache/sess.{int(time())}.obj")
-	_state.sessions.insert(0, Choice(fname,
-		name=f"{state.selChoice.ljust(70)}{strftime('%Y-%m-%d %H:%M:%S', localtime(int((fname.split('.'))[-2])))}"
-	))
-	with open(fname, mode="wb") as f:
-		pickle.dump({
-			'name': state.selChoice,
-			'choices': _state.choices if not selected else getSessionChoices({}, {}, selected, alIds)
-		}, f)
+	_state.sessions.insert(0, Choice(fname, name=sessLabel(fname, state.selChoice)))
+	sessSave(fname, state.selChoice, _state.choices if not selected else getSessionChoices(selected=True, alIds=alIds))
 
 def getStations():
 	_state.choices = []
@@ -1036,8 +1157,8 @@ def show(fn):
 			import webbrowser
 			webbrowser.open(f"http://{cfg.server['web']['ip']}:{cfg.server['web']['port']}", new=2, autoraise=True)
 		elif r.startswith("\x20\0"):
-			(_, args['foo'], args['mode'], idsStr) = r.split("\0")
-			add(idsStr.split(","), silent=True)
+			(_, foo, mode, idsStr) = r.split("\0")
+			add(idsStr.split(","), silent=True, foo=foo, mode=mode)
 			# resolve a request promise; typically takes couple more seconds to complete the playlist transfer
 			# a more sophisticated approach will yield bool result
 			qout.put(None)
@@ -1051,6 +1172,7 @@ def show(fn):
 
 	state.selChoice, state.selChoiceIdx = r.selChoice, r.selChoiceIdx
 	state.sig, state.fuzzy = r.sig, r.fuzzy
+	state.typed = getattr(r, 'typed', None)
 # end show()
 
 def pmake(target, tty=None):
@@ -1108,19 +1230,21 @@ def main():
 	clean()
 
 	parser = ArgumentParser(description='foosonic client')
-	parser.add_argument('-v', '--version', action='version', version='0.2.7')
+	parser.add_argument('-v', '--version', action='version', version='0.3.0')
 	parser.add_argument('-a', '--add', help='add to foobar, such as <id1>[,<id2>]', required=False)
 	parser.add_argument('-f', '--foo', help='set foo: local | remote', required=False)
-	parser.add_argument('-l', '--size', help='specify list size, such as 50', required=False)
-	parser.add_argument('-s', '--search', help='issue search query', required=False)
+	parser.add_argument('-l', '--size', help='list size, such as 50: start list (newest, random; default 25) and -s -y -g -ar results (default all); genres and artists picked in the app are always listed in full', required=False)
+	parser.add_argument('-s', '--search', help='search albums: words match artist + album in any order, "exact phrase"; keywords year: genre: artist: (see -y -g -ar); combinable with -y -g -ar', required=False)
 	parser.add_argument('-sa', '--searchall', help='issue search query with artist lookup', required=False)
-	parser.add_argument('-y', '--year', help='list albums by year/range, such as 2020-2021', required=False)
-	parser.add_argument('-g', '--genre', help='list albums by *genre*', required=False)
+	parser.add_argument('-y', '--year', help='albums by year: 1979 | 1975-1985 | 1990- | -1969 | 90s, comma = or', required=False)
+	parser.add_argument('-g', '--genre', help='albums by *genre*: comma = or, ! = not, such as "rock,!psych"', required=False)
+	parser.add_argument('-ar', '--artist', help='albums by *artist*: comma = or, ! = not', required=False)
 	parser.add_argument('-i', '--details', help='print details via id', required=False)
 	parser.add_argument('-m', '--mode', help='set mode: stream | fs', required=False)
 	parser.add_argument('-r', '--radio', help='select radio station', action='store_true', required=False)
 	parser.add_argument('-ug', '--updategenres', help='update genre cache', action='store_true', required=False)
 	parser.add_argument('-ua', '--updateartists', help='update artist cache', action='store_true', required=False)
+	parser.add_argument('--updatealbums', help='rebuild the album catalog used by -s -y -g -ar (run after retagging; otherwise rebuilt daily)', action='store_true', required=False)
 	parser.add_argument('-gg', '--genres', help='list genres', action='store_true', required=False)
 	parser.add_argument('-aa', '--artists', help='list artists', action='store_true', required=False)
 	parser.add_argument('-ss', '--sessions', help='list sessions', action='store_true', required=False)
@@ -1157,12 +1281,22 @@ def main():
 		_state.call.append(lambda: getStations())
 		dispatch()
 
-	if args['year']:
-		_state.call.append(lambda: getAlbumsByYear(args['year'], state._size))
-		dispatch()
-
-	if args['genre']:
-		_state.call.append(lambda: getAlbumsByGenre(args['genre'], state._size))
+	# combined search: -s -y -g -ar (and keywords in -s); -sa keeps the server search with artist lookup
+	if not searchall and (args['search'] or args['year'] or args['genre'] or args['artist']):
+		try:
+			q = query.build(args['search'], args['year'], args['genre'], args['artist'])
+		except ValueError as e:
+			print(e)
+			sys.exit(1)
+		# without a catalog (server unreachable on first use) fall back to the single criterion searches
+		fallback, used = None, [k for k in ('search', 'year', 'genre', 'artist') if args[k]]
+		if used == ['search'] and q.textOnly:
+			fallback = lambda: getSearch(args['search'], state._size)
+		elif used == ['year'] and re.fullmatch(r'\s*\d{4}\s*(-\s*\d{4}\s*)?', args['year']):
+			fallback = lambda: getAlbumsByYear(args['year'], state._size)
+		elif used == ['genre'] and not re.search(r'[,!]', args['genre']):
+			fallback = lambda: getAlbumsByGenre(args['genre'], state._size)
+		_state.call.append(lambda: getRefined(q, state._size, fallback))
 		dispatch()
 
 	if args['genres']:
@@ -1177,7 +1311,7 @@ def main():
 		_state.call.append(lambda: listSessions())
 		dispatch()
 
-	if args['search']:
+	if args['search']: # -sa
 		_state.call.append(lambda: getSearch(args['search'], state._size, _all=searchall))
 		dispatch()
 
@@ -1203,6 +1337,13 @@ def main():
 		print("done")
 		sys.exit(0)
 
+	if args['updatealbums']:
+		print("updating albums..")
+		_state.call.append(lambda: updateAlbums())
+		dispatch(man=False, exit=False)
+		print("done")
+		sys.exit(0)
+
 	if args['details']:
 		if not "://" in args['details']:
 			_state.call.append(lambda: getAlbumDetailsById(args['details']))
@@ -1219,7 +1360,7 @@ def main():
 # end main()
 
 if __name__ == "__main__":
-	import sys, os, pickle, itertools
+	import sys, os, re, pickle, itertools
 	from multiprocessing import (Event as mpEvent, Queue as mpQueue, Process)
 	from threading import (Event as tEvent, Thread, Lock)
 	from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -1233,7 +1374,7 @@ if __name__ == "__main__":
 	from random import shuffle
 	from math import ceil
 	from tqdm import tqdm
-	from foosonic import prompt, window, remote, web, connection
+	from foosonic import prompt, window, remote, web, connection, query, catalog
 	from _config import cfg
 
 	sd = os.path.dirname(os.path.realpath(__file__))

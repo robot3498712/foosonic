@@ -6,7 +6,12 @@ for keys consult Python3\Lib\site-packages\prompt_toolkit\keys.py
 
 inquirer style overrides
 border=True : rendering bugged, and poor performance
+
+each prompt runs once in its own process (see run): main sends the function and a state copy,
+the prompt sends the state back with selChoice and sig (the key that ended the prompt, see onKey)
 '''
+from functools import wraps
+
 def run(qout, qin, evParent, evChild, evTerm, tty):
 	global inquirer, style
 	from InquirerPy import inquirer, get_style
@@ -33,409 +38,218 @@ def run(qout, qin, evParent, evChild, evTerm, tty):
 	fn = qin.get()
 	fn(qin, qout, evParent, evChild)
 
-def confRmSession(qin, qout, e, _):
-	state = qin.get()
-	try:
-		if inquirer.confirm(message="Confirm delete session", default=True,
-			confirm_letter="y", reject_letter="n", style=style
-		).execute():
-			state.selChoice = True
-		else:
-			state.selChoice = False
-	except KeyboardInterrupt:
-		state.sig = KeyboardInterrupt
-	qout.put(state)
-	e.set()
 
-def modeSession(qin, qout, e, _):
-	state = qin.get()
-	prompt = inquirer.select(message='Add to session', choices=['all', 'selected'],
-		default=state.sessmode, show_cursor=False, style=style, height="100%")
+''' --------------- helpers ---------------  '''
 
-	@prompt.register_kb("alt-left")
-	def _handle_nav_back(event):
+def task(*clear):
+	'''
+	decorator for a prompt: fn(state, qout, e) builds and returns the prompt; the wrapper reads the state,
+	runs the prompt, stores the answer and sig, empties the state lists named in clear (no need to send them back)
+	and returns the state to main. keeps the name: main picks and sends prompts by function
+	'''
+	def deco(fn):
+		@wraps(fn)
+		def wrapper(qin, qout, e, _):
+			state = qin.get()
+			prompt = fn(state, qout, e)
+			try:
+				state.selChoice = prompt.execute()
+			except KeyboardInterrupt:
+				state.sig = KeyboardInterrupt
+			else:
+				state.sig = sig
+			for name in clear: setattr(state, name, [])
+			qout.put(state)
+			e.set()
+		return wrapper
+	return deco
+
+def onKey(prompt, key, code, when=None, save=None, result=None, enter=False):
+	'''
+	key ends the prompt with signal code
+		when    condition, the key does nothing otherwise
+		save    called first, e.g. to keep the cursor position
+		result  answer to return (callable), default None
+		enter   answer like {enter} does (the selection)
+	'''
+	@prompt.register_kb(key)
+	def _handle(event):
 		global sig
-		sig = "\x08"
-		event.app.exit(result=None)
+		if when is not None and not when(): return
+		sig = code
+		if save is not None: save()
+		if enter: prompt._handle_enter(event)
+		else: event.app.exit(result=result() if result is not None else None)
 
-	try:
-		state.selChoice = prompt.execute()
-	except KeyboardInterrupt:
-		state.sig = KeyboardInterrupt
-	else:
-		state.sig = sig
-	qout.put(state)
-	e.set()
-
-def nameSession(qin, qout, e, _):
-	state = qin.get()
-	prompt = inquirer.text(message="Enter descriptive name for this session:",
-		default=state.fuzzy['session'] if state.fuzzy['session'] else ''
-	)
-
-	@prompt.register_kb("alt-left")
-	def _handle_nav_back(event):
-		global sig
-		sig = "\x08"
-		event.app.exit(result=None)
-
-	try:
-		state.selChoice = prompt.execute()
-	except KeyboardInterrupt:
-		state.sig = KeyboardInterrupt
-	else:
-		state.sig = sig
-	state.choices = []
-	qout.put(state)
-	e.set()
-
-def listSessions(qin, qout, e, _):
-	state = qin.get()
-	prompt = inquirer.select(message="Select session", choices=state.sessions,
-		long_instruction="new: c-a / rm: delete / ren: c-r",
-		keybindings={"toggle": [], "toggle-all": [], "toggle-all-true": []},
-		default=None, show_cursor=False, style=style, height="100%")
-
-	@prompt.register_kb("alt-left")
-	def _handle_nav_back(event):
-		global sig
-		sig = "\x08"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("c-a")
-	def _handle_make(event):
-		global sig
-		sig = "\x2B"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("delete")
-	def _handle_delete(event):
-		global sig
-		sig = "\x15"
-		event.app.exit(result=prompt.content_control.selection["value"])
-
-	@prompt.register_kb("c-r")
-	def _handle_rename(event):
-		global sig
-		sig = "\x26"
-		event.app.exit(result=prompt.content_control.selection["value"])
-
-	@prompt.register_kb("alt-h")
-	def _handle_manual(event):
-		qout.put("\x42")
+def onKeySend(prompt, key, qout, e, msg):
+	''' key sends msg (str, or callable) to main; the prompt stays '''
+	@prompt.register_kb(key)
+	def _handle(event):
+		qout.put(msg() if callable(msg) else msg)
 		e.set()
 
-	try:
-		state.selChoice = prompt.execute()
-	except KeyboardInterrupt:
-		state.sig = KeyboardInterrupt
-	else:
-		state.sig = sig
-
-	state.sessions = []
-	state.choices = []
-	qout.put(state)
-	e.set()
-
-# tbd. decorator/refactor
-def listArtists(qin, qout, e, _):
-	listGenres(qin, qout, e, _)
-
-def listGenres(qin, qout, e, _):
-	state = qin.get()
-	prompt = inquirer.fuzzy(message=f"Select {state.ltype}", long_instruction="toggle down: tab / up: s-tab / all: c-r / exact: c-t",
-		choices=state.choices, match_exact=True, multiselect=True,
-		keybindings={"answer": [], "toggle": [], "toggle-all": [{"key": "c-r"}], "toggle-all-true": [], "toggle-exact": [{"key": "c-t"}]},
-		default=state.fuzzy['genre'], style=style, height="100%", transformer=lambda result: f"({len(result)})",
-	)
+def pager(prompt, last=None):
+	''' pageup / pagedown (also left / right), home, end; last: highest index to stay within (None: not limited) '''
+	cc = prompt.content_control
 
 	@prompt.register_kb("pagedown")
 	@prompt.register_kb("right")
 	def _handle_pagedown(event):
-		prompt.content_control.selected_choice_index = prompt.content_control.selected_choice_index + prompt._dimmension_height - 1
+		i = cc.selected_choice_index + prompt._dimmension_height - 1
+		cc.selected_choice_index = i if last is None else min(i, last)
 
 	@prompt.register_kb("pageup")
 	@prompt.register_kb("left")
 	def _handle_pageup(event):
-		prompt.content_control.selected_choice_index = prompt.content_control.selected_choice_index - (prompt._dimmension_height - 1)
+		i = cc.selected_choice_index - (prompt._dimmension_height - 1)
+		cc.selected_choice_index = i if last is None else max(i, 0)
 
 	@prompt.register_kb("home")
-	def _handle_home(event): prompt.content_control.selected_choice_index = 0
+	def _handle_home(event): cc.selected_choice_index = 0
 
 	@prompt.register_kb("end")
-	def _handle_end(event): prompt.content_control.selected_choice_index = 999999
+	def _handle_end(event): cc.selected_choice_index = 999999 if last is None else last
+
+def _confirm(message):
+	return inquirer.confirm(message=message, default=True, confirm_letter="y", reject_letter="n", style=style)
+
+_fuzzyKeys = {"answer": [], "toggle": [], "toggle-all": [{"key": "c-r"}], "toggle-all-true": [], "toggle-exact": [{"key": "c-t"}]}
+
+
+''' --------------- prompts ---------------  '''
+
+@task()
+def confRmSession(state, qout, e):
+	return _confirm("Confirm delete session")
+
+@task()
+def backToList(state, qout, e):
+	return _confirm("Back to list")
+
+@task()
+def modeSession(state, qout, e):
+	prompt = inquirer.select(message='Add to session', choices=['all', 'selected'],
+		default=state.sessmode, show_cursor=False, style=style, height="100%")
+	onKey(prompt, "alt-left", "\x08")
+	return prompt
+
+@task('choices')
+def nameSession(state, qout, e):
+	prompt = inquirer.text(message="Enter descriptive name for this session:",
+		default=state.fuzzy['session'] if state.fuzzy['session'] else ''
+	)
+	onKey(prompt, "alt-left", "\x08")
+	return prompt
+
+@task('sessions', 'choices')
+def listSessions(state, qout, e):
+	prompt = inquirer.select(message="Select session", choices=state.sessions,
+		long_instruction="new: c-a / rm: delete / ren: c-r",
+		keybindings={"toggle": [], "toggle-all": [], "toggle-all-true": []},
+		default=None, show_cursor=False, style=style, height="100%")
+	selected = lambda: prompt.content_control.selection["value"]
+	onKey(prompt, "alt-left", "\x08")
+	onKey(prompt, "c-a", "\x2B")
+	onKey(prompt, "delete", "\x15", result=selected)
+	onKey(prompt, "c-r", "\x26", result=selected)
+	onKeySend(prompt, "alt-h", qout, e, "\x42")
+	return prompt
+
+def _pickList(state, qout, e):
+	''' genres or artists (state.ltype) '''
+	prompt = inquirer.fuzzy(message=f"Select {state.ltype}", long_instruction="toggle down: tab / up: s-tab / all: c-r / exact: c-t",
+		choices=state.choices, match_exact=True, multiselect=True, keybindings=_fuzzyKeys,
+		default=state.fuzzy[state.ltype], style=style, height="100%", transformer=lambda result: f"({len(result)})",
+	)
+	pager(prompt)
 
 	@prompt.register_kb("c-m") # override {enter} to store input text
 	def _handle_enter(event):
 		state.fuzzy[state.ltype] = prompt._get_current_text().strip()
 		prompt._handle_enter(event)
 
-	@prompt.register_kb("alt-left")
-	def _handle_nav_back(event):
-		global sig
-		sig = "\x08"
-		event.app.exit(result=None)
+	onKey(prompt, "alt-left", "\x08")
+	onKey(prompt, "alt-r", "\x1E")
+	onKey(prompt, "alt-s", "\x1F")
+	onKey(prompt, "alt-g", "\x1D", when=lambda: state.ltype != "genre")
+	onKey(prompt, "alt-a", "\x2D", when=lambda: state.ltype != "artist")
+	onKeySend(prompt, "alt-h", qout, e, "\x42")
+	return prompt
 
-	@prompt.register_kb("alt-r")
-	def _handle_nav_radio(event):
-		global sig
-		sig = "\x1E"
-		event.app.exit(result=None)
+@task('choices')
+def listGenres(state, qout, e):
+	return _pickList(state, qout, e)
 
-	@prompt.register_kb("alt-s")
-	def _handle_nav_sessions(event):
-		global sig
-		sig = "\x1F"
-		event.app.exit(result=None)
+@task('choices')
+def listArtists(state, qout, e):
+	return _pickList(state, qout, e)
 
-	@prompt.register_kb("alt-g")
-	def _handle_nav_genre(event):
-		global sig
-		if state.ltype == "genre": return
-		sig = "\x1D"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("alt-a")
-	def _handle_nav_artists(event):
-		global sig
-		if state.ltype == "artist": return
-		sig = "\x2D"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("alt-h")
-	def _handle_manual(event):
-		qout.put("\x42")
-		e.set()
-
-	try:
-		state.selChoice = prompt.execute()
-	except KeyboardInterrupt:
-		state.sig = KeyboardInterrupt
-	else:
-		state.sig = sig
-
-	state.choices = []
-	qout.put(state)
-	e.set()
-
-def listAlbums(qin, qout, e, _):
-	state = qin.get()
-
+@task('choices')
+def listAlbums(state, qout, e):
+	''' albums, sessions (state.type 'session') and radio stations (state.type 'radio') '''
 	prompt = inquirer.fuzzy(message=f"Select {'session/album' if state.type == 'session' else state.type}", choices=state.choices,
 		long_instruction="+foo: c-space / open: a-o / cover: a-i / genres: a-g / artists: a-a / radio: a-r / web: a-w / sess: a-s / store: c-s",
-		keybindings={"answer": [], "toggle": [], "toggle-all": [{"key": "c-r"}], "toggle-all-true": [], "toggle-exact": [{"key": "c-t"}]},
-		match_exact=True, multiselect=True, default=state.fuzzy[state.type], style=style, height="100%",
+		keybindings=_fuzzyKeys, match_exact=True, multiselect=True, default=state.fuzzy[state.type], style=style, height="100%",
 		transformer=lambda result: f"({len(result)})"
 	)
 	prompt.content_control.selected_choice_index = state.selChoiceIdx if state.selChoiceIdx > -1 else 0
+	pager(prompt, last=state.numRes - 1)
 
-	@prompt.register_kb("pagedown")
-	@prompt.register_kb("right")
-	def _handle_pagedown(event):
-		scrollTo = prompt.content_control.selected_choice_index + prompt._dimmension_height - 1
-		if scrollTo > state.numRes - 1: scrollTo = state.numRes - 1
-		prompt.content_control.selected_choice_index = scrollTo
-
-	@prompt.register_kb("pageup")
-	@prompt.register_kb("left")
-	def _handle_pageup(event):
-		scrollTo = prompt.content_control.selected_choice_index - (prompt._dimmension_height - 1)
-		if scrollTo < 0: scrollTo = 0
-		prompt.content_control.selected_choice_index = scrollTo
-
-	@prompt.register_kb("home")
-	def _handle_home(event): prompt.content_control.selected_choice_index = 0
-
-	@prompt.register_kb("end")
-	def _handle_end(event): prompt.content_control.selected_choice_index = state.numRes - 1
+	def keepIdx():
+		state.selChoiceIdx = prompt.content_control.selected_choice_index
+	def keepView(): # for history: cursor and filter text as typed
+		keepIdx()
+		state.typed = prompt._get_current_text().strip()
+	selected = lambda: prompt.content_control.selection["value"]
 
 	@prompt.register_kb("c-m") # override {enter} to store selected index
 	def _handle_enter(event):
-		state.selChoiceIdx = prompt.content_control.selected_choice_index
+		keepIdx()
 		state.fuzzy[state.type] = prompt._get_current_text().strip()
 		prompt._handle_enter(event)
 
-	@prompt.register_kb("alt-g")
-	def _handle_nav_genre(event):
-		global sig
-		sig = "\x1D"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("alt-r")
-	def _handle_nav_radio(event):
-		global sig
-		if state.ltype == "radio": return
-		sig = "\x1E"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("alt-s")
-	def _handle_nav_sessions(event):
-		global sig
-		sig = "\x1F"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("alt-a")
-	def _handle_nav_artists(event):
-		global sig
-		sig = "\x2D"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("c-space")
-	def _handle_add(event):
-		global sig
-		sig = "\x06"
-		state.selChoiceIdx = prompt.content_control.selected_choice_index
-		prompt._handle_enter(event)
-
-	@prompt.register_kb("alt-left")
-	def _handle_nav_back(event):
-		global sig
-		sig = "\x08"
-		state.selChoiceIdx = prompt.content_control.selected_choice_index
-		event.app.exit(result=None)
-
-	@prompt.register_kb("c-s")
-	def _handle_sess(event):
-		global sig
-		sig = "\x14"
-		state.selChoiceIdx = prompt.content_control.selected_choice_index
-		prompt._handle_enter(event)
-
-	@prompt.register_kb("alt-h")
-	def _handle_manual(event):
-		qout.put("\x42")
-		e.set()
+	onKey(prompt, "alt-g", "\x1D")
+	onKey(prompt, "alt-r", "\x1E", when=lambda: state.ltype != "radio")
+	onKey(prompt, "alt-s", "\x1F")
+	onKey(prompt, "alt-a", "\x2D")
+	onKey(prompt, "c-space", "\x06", save=keepIdx, enter=True)
+	onKey(prompt, "alt-left", "\x08", save=keepView)
+	onKey(prompt, "c-s", "\x14", save=keepIdx, enter=True)
+	onKeySend(prompt, "alt-h", qout, e, "\x42")
 
 	if state.type == 'session':
-		@prompt.register_kb("delete")
-		def _handle_delete(event):
-			global sig
-			sig = "\x15"
-			prompt._handle_enter(event)
+		onKey(prompt, "delete", "\x15", enter=True)
 
 	if state.type != "radio":
-		@prompt.register_kb("alt-o")
-		def _handle_open(event):
-			qout.put(f"\x01\0{prompt.content_control.selection["value"]}")
-			e.set()
+		onKey(prompt, "alt-right", "\x18", save=keepView)
+		onKeySend(prompt, "alt-o", qout, e, lambda: f"\x01\0{selected()}")
+		onKeySend(prompt, "alt-i", qout, e, lambda: f"\x07\0{selected()}")
+		onKeySend(prompt, "alt-w", qout, e, "\x10")
+	return prompt
 
-		@prompt.register_kb("alt-i")
-		def _handle_open_coverart(event):
-			qout.put(f"\x07\0{prompt.content_control.selection["value"]}")
-			e.set()
-
-		@prompt.register_kb("alt-w")
-		def _handle_open_webapp(event):
-			qout.put("\x10")
-			e.set()
-
-	try:
-		state.selChoice = prompt.execute()
-	except KeyboardInterrupt:
-		state.sig = KeyboardInterrupt
-	else:
-		state.sig = sig
-
-	state.choices = []
-	qout.put(state)
-	e.set()
-
-def getAlbumDetailsById(qin, qout, e, _):
-	state = qin.get()
+@task('alProp')
+def getAlbumDetailsById(state, qout, e):
 	prompt = inquirer.select(message='Album details', choices=state.alProp, keybindings={"toggle": []},
 		long_instruction="+foo: c-space / open: a-o / cover: a-i",
 		default=None, show_cursor=False, style=style, height="100%"
 	)
+	onKey(prompt, "c-space", "\x06")
+	onKey(prompt, "alt-left", "\x08")
+	onKeySend(prompt, "alt-o", qout, e, "\x01")
+	onKeySend(prompt, "alt-i", qout, e, "\x07")
+	return prompt
 
-	@prompt.register_kb("c-space")
-	def _handle_add(event):
-		global sig
-		sig = "\x06"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("alt-left")
-	def _handle_nav_back(event):
-		global sig
-		sig = "\x08"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("alt-o")
-	def _handle_open(event):
-		qout.put("\x01")
-		e.set()
-
-	@prompt.register_kb("alt-i")
-	def _handle_open(event):
-		qout.put("\x07")
-		e.set()
-
-	try:
-		state.selChoice = prompt.execute()
-	except KeyboardInterrupt:
-		state.sig = KeyboardInterrupt
-	else:
-		state.sig = sig
-
-	state.alProp = []
-	qout.put(state)
-	e.set()
-
-def action(qin, qout, e, _):
-	state = qin.get()
+@task()
+def action(state, qout, e):
 	prompt = inquirer.select(message='Select action', long_instruction="select mode: a-m", choices=['add to foobar', 'add to foobar (remote)', 'print details'],
 		default=state.action, show_cursor=False, style=style, height="100%")
+	onKey(prompt, "alt-left", "\x08")
+	onKey(prompt, "alt-m", "\x05")
+	return prompt
 
-	@prompt.register_kb("alt-left")
-	def _handle_nav_back(event):
-		global sig
-		sig = "\x08"
-		event.app.exit(result=None)
-
-	@prompt.register_kb("alt-m")
-	def _handle_mode(event):
-		global sig
-		sig = "\x05"
-		event.app.exit(result=None)
-
-	try:
-		state.selChoice = prompt.execute()
-	except KeyboardInterrupt:
-		state.sig = KeyboardInterrupt
-	else:
-		state.sig = sig
-	qout.put(state)
-	e.set()
-
-def mode(qin, qout, e, _):
-	state = qin.get()
+@task()
+def mode(state, qout, e):
 	prompt = inquirer.select(message='Select mode', choices=['file system', 'stream'],
 		default=state.mode, show_cursor=False, style=style, height="100%")
-
-	@prompt.register_kb("alt-left")
-	def _handle_nav_back(event):
-		global sig
-		sig = "\x08"
-		event.app.exit(result=None)
-
-	try:
-		state.selChoice = prompt.execute()
-	except KeyboardInterrupt:
-		state.sig = KeyboardInterrupt
-	else:
-		state.sig = sig
-	qout.put(state)
-	e.set()
-
-def backToList(qin, qout, e, _):
-	state = qin.get()
-	try:
-		if inquirer.confirm(message="Back to list", default=True,
-			confirm_letter="y", reject_letter="n", style=style
-		).execute():
-			state.selChoice = True
-		else:
-			state.selChoice = False
-	except KeyboardInterrupt:
-		state.sig = KeyboardInterrupt
-	qout.put(state)
-	e.set()
+	onKey(prompt, "alt-left", "\x08")
+	return prompt
