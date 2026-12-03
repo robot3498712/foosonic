@@ -88,7 +88,7 @@
 				</div>
 			</span>
 			<span class="group">
-				<button type="button" class="btn foo-only" id="foo-open">open dir</button>
+				<button type="button" class="btn" id="foo-open">open dir</button>
 				<button type="button" class="btn" id="foo-close" title="Clear selection (Esc)">&#x00d7; clear</button>
 			</span>
 		</div>
@@ -102,6 +102,7 @@
 		<div id="toast" class="toast bar-skin hidden" role="status" aria-live="polite"></div>
 		<script type="application/json" id="data">{{ data|safe }}</script>
 		<script type="application/json" id="session">{{ session|safe }}</script>
+		<script type="application/json" id="starred">{{ starred|safe }}</script>
 		<div id="lightbox" class="lightbox hidden"></div>
 		<div id="curtain" class="curtain hidden"></div>
 		<a id="to-top" class="fab" href="#" title="Back to top" aria-label="Back to top">&uarr;</a>

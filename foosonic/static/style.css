@@ -244,6 +244,9 @@ select#ctrl-select {
 .sess-row:hover {
 	background: var(--hover);
 }
+.sess-row.star-row {
+	border-bottom: 2px solid var(--border);
+}
 .sess-row.current {
 	background: var(--hover);
 	box-shadow: inset 3px 0 var(--accent);
@@ -384,9 +387,43 @@ select#ctrl-select {
 .tile:hover .zoom, .zoom:focus-visible {
 	opacity: 1;
 }
+/* starlog: star top right, shown on hover; always shown when starred */
+.star {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: rgba(0, 0, 0, .6);
+	color: #fff;
+	font: 18px/30px system-ui, sans-serif;
+	text-align: center;
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity .15s, transform .1s;
+}
+.tile:hover .star, .star:focus-visible {
+	opacity: 1;
+}
+.star:hover {
+	transform: scale(1.12);
+}
+.star.on {
+	opacity: 1;
+	color: var(--accent);
+}
+.star:disabled {
+	cursor: progress;
+}
 @media (hover: none) {
 	.zoom {
 		opacity: .85;
+	}
+	.star:not(.on) {
+		opacity: .5;
 	}
 }
 /* heading before the songs of a list (after the albums) */

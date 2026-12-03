@@ -108,7 +108,10 @@ class Server():
 				kind = 's'
 				continue
 			d.append([value, choice.name, kind])
-		return self.render_template('index.html', data=self._js(d), session=self._js(session))
+		# the starlog's ids, to show their stars
+		r, err = self._sess({'op': 'starred'})
+		starred = r['ids'] if r else []
+		return self.render_template('index.html', data=self._js(d), session=self._js(session), starred=self._js(starred))
 
 	# --- sessions: handled by the main process (foosonic.webSess)
 

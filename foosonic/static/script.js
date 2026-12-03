@@ -13,6 +13,7 @@ var onpage = 0,
 	byId = new Map(), // id -> item of allData
 	sess = null, // the session shown (page /s/<id>): {id, name, albums, songs, created}
 	barMode = 'foo', // action bar: 'foo' foobar actions, 'sess' session actions
+	starred = new Set(), // ids in the starlog (session id 0)
 	perPage = 60,
 	filter = { key: '', terms: [], query: '', shown: 0, list: [], timer: null }
 ;
@@ -336,6 +337,12 @@ function buildPage(page) {
 		zoom.innerHTML = zoomIcon;
 		cover.appendChild(zoom);
 
+		let star = document.createElement("button");
+		star.type = "button";
+		star.className = "star";
+		setStar(star, starred.has(String(id)));
+		cover.appendChild(star);
+
 		let p = document.createElement("p");
 		p.className = "name";
 		p.textContent = name;
@@ -481,15 +488,65 @@ function plural(n, word) { return `${n} ${word}${n == 1 ? '' : 's'}`; }
 function sessMeta(s) {
 	let parts = [plural(s.albums, 'album')];
 	if (s.songs) parts.push(plural(s.songs, 'song'));
-	parts.push(s.created);
+	if (s.created) parts.push(s.created); // the starlog has none
 	return parts.join(' · ');
+}
+
+// the starlog (id 0) with its star
+function sessName(s) {
+	return s.id == 0 ? `★ ${s.name}` : s.name;
 }
 
 function updateSessBar() {
 	if (!sess) return;
-	$('#sess-title').text(sess.name);
+	$('#sess-title').text(sessName(sess));
 	$('#sess-meta').text(sessMeta(sess));
-	document.title = `${sess.name} · foosonic`;
+	document.title = `${sessName(sess)} · foosonic`;
+}
+
+// --- starlog: star button on the tiles
+
+function setStar(btn, on) {
+	btn.classList.toggle('on', on);
+	btn.textContent = on ? '★' : '☆';
+	btn.title = on ? 'Remove from starlog' : 'Add to starlog';
+	btn.setAttribute('aria-label', btn.title);
+	btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+
+function refreshStars() {
+	document.querySelectorAll('.tile').forEach(function(tile) {
+		setStar(tile.querySelector('.star'), starred.has(String(tile.dataset.id)));
+	});
+}
+
+// star / unstar at once; back on failure
+async function toggleStar(tile) {
+	let id = String(tile.dataset.id),
+		item = byId.get(id),
+		btn = tile.querySelector('.star'),
+		on = !starred.has(id)
+	;
+	if (!item || btn.disabled) return;
+	if (on) starred.add(id);
+	else starred.delete(id);
+	setStar(btn, on);
+	btn.disabled = true;
+	let r = on
+		? await sessApi('/sessions/0/add', { items: [[id, item[1], item[3]]] })
+		: await sessApi('/sessions/0/remove', { ids: [id] });
+	btn.disabled = false;
+	if (!r) {
+		if (on) starred.delete(id);
+		else starred.add(id);
+		setStar(btn, !on);
+		return;
+	}
+	if (sess && sess.id == 0) {
+		Object.assign(sess, r);
+		updateSessBar();
+	}
+	if (drawer.isOpen()) drawer.load();
 }
 
 // json request to the session api (GET without body, else POST); the reply, or null after an alert
@@ -583,7 +640,7 @@ var sessMenu = {
 			b.setAttribute('role', 'menuitem');
 			b.dataset.id = s.id;
 			n.className = 'sess-item-name';
-			n.textContent = s.name;
+			n.textContent = sessName(s);
 			m.className = 'sess-item-meta';
 			m.textContent = sessMeta(s);
 			b.append(n, m);
@@ -610,7 +667,11 @@ async function sessAdd(id, name) {
 	busy = false;
 	if (!r) return; // keep the selection, for a retry
 	onCloseFoo();
-	toast.show(`${plural(items.length, 'album')} ${id === null ? 'stored in new session' : 'added to'} “${r.name}”.`, `/s/${r.id}`);
+	if (id === 0) {
+		items.forEach(item => starred.add(item[0]));
+		refreshStars();
+	}
+	toast.show(`${plural(items.length, 'album')} ${id === null ? 'stored in new session' : 'added to'} “${sessName(r)}”.`, `/s/${r.id}`);
 	if (drawer.isOpen()) drawer.load();
 }
 
@@ -620,9 +681,9 @@ async function sessRemove() {
 	let ids = albumIds.slice(),
 		gone = new Set(ids),
 		all = allData.every(item => gone.has(String(item[0]))),
-		q = `Remove ${plural(ids.length, 'album')} from session “${sess.name}”?`
+		q = `Remove ${plural(ids.length, 'album')} from “${sessName(sess)}”?`
 	;
-	if (all) q += '\n\nNothing will be left, so the session is deleted.';
+	if (all && sess.id != 0) q += '\n\nNothing will be left, so the session is deleted.';
 	if (!confirm(q)) return;
 	busy = true;
 	showWait();
@@ -636,6 +697,7 @@ async function sessRemove() {
 	}
 	Object.assign(sess, r);
 	updateSessBar();
+	if (sess.id == 0) ids.forEach(id => starred.delete(id));
 	setData(allData.filter(item => !gone.has(String(item[0]))));
 	albumIds = [];
 	filter.key = null; // re-render, keeping the filter
@@ -677,13 +739,19 @@ var drawer = {
 		row._s = s;
 		a.className = 'sess-name';
 		a.href = `/s/${s.id}`;
-		a.textContent = a.title = s.name;
+		a.textContent = a.title = sessName(s);
 		m.className = 'sess-meta';
 		m.textContent = sessMeta(s);
 		acts.className = 'sess-acts';
-		acts.innerHTML = '<button type="button" class="btn" data-act="rename">rename</button>'
-			+ '<button type="button" class="btn" data-act="delete">delete</button>';
-		row.append(a, m, acts);
+		if (s.id == 0) {
+			row.classList.add('star-row');
+			if (s.albums || s.songs) acts.innerHTML = '<button type="button" class="btn" data-act="clear">clear</button>';
+		} else {
+			acts.innerHTML = '<button type="button" class="btn" data-act="rename">rename</button>'
+				+ '<button type="button" class="btn" data-act="delete">delete</button>';
+		}
+		row.append(a, m);
+		if (acts.innerHTML) row.append(acts);
 		return row;
 	},
 	rename: function(row) {
@@ -733,6 +801,7 @@ var drawer = {
 	},
 	remove: async function(row) {
 		let s = row._s;
+		if (s.id == 0) return drawer.clearStar(s);
 		if (!confirm(`Delete session “${s.name}” (${sessMeta(s)})?\n\nThis cannot be undone.`)) return;
 		let r = await sessApi(`/sessions/${s.id}/delete`, {});
 		if (!r) return;
@@ -742,6 +811,18 @@ var drawer = {
 		}
 		row.remove();
 		if (!document.querySelector('#drawer-list .sess-row')) drawer.load();
+	},
+	clearStar: async function(s) {
+		if (!confirm(`Clear the starlog (${sessMeta(s)})?\n\nThis cannot be undone.`)) return;
+		let r = await sessApi('/sessions/0/delete', {});
+		if (!r) return;
+		if (sess && sess.id == 0) {
+			location.reload();
+			return;
+		}
+		starred.clear();
+		refreshStars();
+		drawer.load();
 	}
 };
 
@@ -765,6 +846,8 @@ document.addEventListener("DOMContentLoaded", function(event) {
 
 	try { sess = JSON.parse(document.getElementById("session").textContent); }
 	catch (e) { sess = null; }
+	try { starred = new Set((JSON.parse(document.getElementById("starred").textContent) || []).map(String)); }
+	catch (e) { starred = new Set(); }
 	if (sess) {
 		showEl('.sess-bar');
 		updateSessBar();
@@ -834,6 +917,11 @@ document.addEventListener("DOMContentLoaded", function(event) {
 		let img = $(this).closest('.cover').find('img')[0];
 		popin.hide();
 		if (img && !img.classList.contains('lazy')) lightbox.init(img, 100); // px guess
+	});
+	$(container).on('click', '.star', function(ev) {
+		ev.stopPropagation(); // not a selection
+		popin.hide();
+		toggleStar($(this).closest('.tile')[0]);
 	});
 	$(container).on('click', '.tile', function() {
 		popin.hide();

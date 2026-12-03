@@ -9,6 +9,7 @@ Changes since 0.2.7:
 * Artists picked inside the app (alt-a) show their own albums, then their tracks on other albums (compilations, guest spots).
 * Web app: filter field, select all, cover preview on hover, foobar-style action bar, faster loading.
 * Web app sessions: open, rename and delete sessions, add albums to a session or a new one, remove albums. See Web app below.
+* Starlog: a scratchpad session, filled with the star on each album in the web app; always first in the session lists.
 * Cache updates renamed for consistency and combinable: `-ug` genres, `-uar` artists (was `-ua`), `-ual` albums, `-uall` all three. Genre and artist lists are also refreshed after `--scan`.
 
 Fixes:
@@ -75,6 +76,8 @@ Shows the list currently shown in foosonic, with cover art; reload the page afte
 Selecting albums brings up the action bar. Its **foobar | session** switch chooses which actions it shows:
 * **foobar**: add to the remote foobar or to foobar on this machine (file system or stream), open the album directory.
 * **session**: **add to…** stores the selection in a new session (type a name, Enter) or adds it to an existing one. **remove** takes it out of the session shown; removing the last album deletes the session, as in the CLI.
+
+The **starlog** is a scratchpad session: the ☆ on an album (top right, on hover) adds it, ★ takes it out again; albums in the starlog keep their ★. It is always first in the session lists (web app and alt-s), can't be renamed, and **clear** in the session list empties it. Otherwise it is a session like the others: open it, add to foobar, or move its albums into a proper session with **add to…**. In the CLI it is listed while it has entries.
 
 **Sessions** in the header lists all sessions: click one to open it (own address, so bookmarks and the back button work), or rename / delete it. Changes are saved at once and shared with the CLI. A list already open in the CLI is not updated, though: reload it there (alt-left, or alt-s for the session list).
 

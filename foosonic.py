@@ -295,6 +295,7 @@ def listSessions():
 		if state.sig == "\x26":
 			fp = state.selChoice
 			_state.call.append(lambda: listSessions())
+			if sessIsStar(fp): return clear() # fixed name
 			sess = sessLoad(fp)
 			state.fuzzy['session'] = sess['name']
 			show(prompt.nameSession)
@@ -944,7 +945,13 @@ def scan(start=True, progr=False):
 
 ''' --------------- sessions ---------------
 a session file cache/sess.<created>.obj holds {'name', 'choices'}: albums, then optionally a Separator and song matches.
-within each part an entry (label + id) is kept once, sorted by label; equal labels with different ids are kept both '''
+within each part an entry (label + id) is kept once, sorted by label; equal labels with different ids are kept both
+the starlog is the session sess.0.obj: filled by the star button of the web app, listed first, fixed name, no file while empty '''
+
+STARLOG = 'starlog'
+
+def sessIsStar(fname):
+	return os.path.basename(fname) == 'sess.0.obj'
 
 def sessLoad(fname):
 	with open(fname, mode="rb") as f: return pickle.load(f)
@@ -953,12 +960,14 @@ def sessSave(fname, name, choices):
 	with open(fname, mode="wb") as f: pickle.dump({'name': name, 'choices': choices}, f)
 
 def sessLabel(fname, name):
+	if sessIsStar(fname): return f"\u2605 {name}"
 	return f"{name.ljust(70)}{strftime('%Y-%m-%d %H:%M:%S', localtime(int((fname.split('.'))[-2])))}"
 
 def sessList():
-	''' all sessions, newest first '''
-	return [Choice(fname, name=sessLabel(fname, sessLoad(fname)['name']))
-		for fname in sorted(glob(sd + './cache/sess.*'), key=os.path.getmtime, reverse=True)]
+	''' all sessions, newest first; the starlog on top '''
+	files = sorted(glob(sd + './cache/sess.*'), key=os.path.getmtime, reverse=True)
+	files = [f for f in files if sessIsStar(f)] + [f for f in files if not sessIsStar(f)]
+	return [Choice(fname, name=sessLabel(fname, sessLoad(fname)['name'])) for fname in files]
 
 def splitChoices(choices, keep=None):
 	''' (label, id) entries of the albums and of the songs (after the separator); keep: filter '''
@@ -1036,12 +1045,19 @@ def sessInfo(fname):
 	albums, songs = splitChoices(sess['choices'])
 	created = int((fname.split('.'))[-2])
 	return {'id': created, 'name': sess['name'], 'albums': len(albums), 'songs': len(songs),
-		'created': strftime('%Y-%m-%d %H:%M', localtime(created))}
+		'created': strftime('%Y-%m-%d %H:%M', localtime(created)) if created else ''}
+
+def starInfo():
+	''' the starlog, also while empty (no file) '''
+	fname = sessPath(0)
+	if os.path.isfile(fname): return sessInfo(fname)
+	return {'id': 0, 'name': STARLOG, 'albums': 0, 'songs': 0, 'created': ''}
 
 def webSess(req):
 	'''
-	web app session requests (web.py): {'op': list | get | new | add | remove | rename | delete, 'id', 'name', 'items', 'ids'}
+	web app session requests (web.py): {'op': list | starred | get | new | add | remove | rename | delete, 'id', 'name', 'items', 'ids'}
 		items: [[id, label, kind]], kind 's' for songs (after the separator), else albums; ids: [id]
+		the starlog (id 0) is always listed and found; emptied or deleted it is cleared, not gone; no rename
 	returns a dict; {'error', 'status'} on failure
 	the CLI keeps showing what it shows; its session list is re-read on next use
 	'''
@@ -1062,7 +1078,10 @@ def webSess(req):
 		req = json.loads(req)
 		op = req.get('op')
 		if op == 'list':
-			return {'sessions': [sessInfo(c.value) for c in sessList()]}
+			return {'sessions': [starInfo()] + [sessInfo(c.value) for c in sessList() if not sessIsStar(c.value)]}
+		if op == 'starred':
+			fname = sessPath(0)
+			return {'ids': [c.value for c in sessLoad(fname)['choices'] if c.value] if os.path.isfile(fname) else []}
 		if op == 'new':
 			n, (albums, songs) = name(req.get('name')), items(req.get('items'))
 			sid = int(time())
@@ -1071,11 +1090,13 @@ def webSess(req):
 			_state.sessions = []
 			return sessInfo(sessPath(sid))
 		fname = sessPath(req.get('id'))
-		if not os.path.isfile(fname): return {'error': 'session not found', 'status': 404}
-		sess = sessLoad(fname)
+		star = sessIsStar(fname)
+		if os.path.isfile(fname): sess = sessLoad(fname)
+		elif star: sess = {'name': STARLOG, 'choices': []}
+		else: return {'error': 'session not found', 'status': 404}
 		match op:
 			case 'get':
-				return {**sessInfo(fname), 'choices': sess['choices']}
+				return {**(starInfo() if star else sessInfo(fname)), 'choices': sess['choices']}
 			case 'add':
 				albums, songs = splitChoices(sess['choices'])
 				al, so = items(req.get('items'))
@@ -1085,15 +1106,16 @@ def webSess(req):
 				albums, songs = splitChoices(sess['choices'], keep=lambda c: c.value not in ids)
 				_state.sessions = []
 				if not albums and not songs:
-					os.remove(fname)
-					return {'deleted': True}
+					if os.path.isfile(fname): os.remove(fname)
+					return starInfo() if star else {'deleted': True}
 				sessSave(fname, sess['name'], joinChoices(albums, songs))
 			case 'rename':
+				if star: raise ValueError("the starlog can't be renamed")
 				sessSave(fname, name(req.get('name')), sess['choices'])
 			case 'delete':
-				os.remove(fname)
+				if os.path.isfile(fname): os.remove(fname)
 				_state.sessions = []
-				return {'deleted': True}
+				return starInfo() if star else {'deleted': True}
 			case _:
 				return {'error': 'unknown request', 'status': 400}
 		_state.sessions = []
