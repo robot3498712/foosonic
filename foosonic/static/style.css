@@ -418,6 +418,14 @@ select#ctrl-select {
 .star:disabled {
 	cursor: progress;
 }
+/* pop-in open to the right covers the right half: star and zoom button move to the left (star beside the check) */
+.popin-flip .star, .popin-flip .zoom {
+	right: auto;
+	left: 6px;
+}
+.popin-flip.highlight .star {
+	left: 36px;
+}
 @media (hover: none) {
 	.zoom {
 		opacity: .85;
@@ -604,26 +612,10 @@ html.dark .bar-skin {
 	--t: var(--sess);
 	position: relative;
 }
-.foo-container .target-sess .btn, .mode-switch .btn[data-mode="sess"] {
+/* the switch hovers in the color of the mode it leads to */
+.foo-container .target-sess .btn, .foo-container:not(.mode-sess) #mode-switch {
 	--h: var(--sess-hover);
 	--ht: var(--sess-tint);
-}
-/* foobar / session switch: two latching buttons */
-.mode-switch .btn {
-	margin: 0;
-	padding: 0 11px;
-}
-.mode-switch .btn + .btn {
-	border-left: 0;
-}
-.mode-switch .btn[aria-pressed="true"] {
-	background: var(--bar-btn-down);
-	border-color: var(--bar-frame);
-	box-shadow: inset 1px 1px 2px rgba(0, 0, 0, .3);
-	font-weight: 600;
-}
-.mode-switch .btn[data-mode="sess"][aria-pressed="true"] {
-	background: var(--sess-tint);
 }
 .foo-container.mode-sess .foo-only, .foo-container:not(.mode-sess) .sess-only {
 	display: none !important;
@@ -844,12 +836,12 @@ body.selecting .fab {
 	pointer-events: none;
 	visibility: hidden;
 	opacity: 0;
-	transition: opacity .2s ease-out, visibility 0s linear .2s;
+	transition: opacity .12s ease-out, visibility 0s linear .12s;
 }
 .popin-backdrop.show {
 	visibility: visible;
 	opacity: 1;
-	transition: opacity .2s ease-out, visibility 0s;
+	transition: opacity .15s ease-out, visibility 0s;
 }
 /* the hovered tile stays sharp above the backdrop */
 .tile.popin-src {

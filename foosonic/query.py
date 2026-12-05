@@ -20,7 +20,9 @@ _token = re.compile(r'(-?)([A-Za-z]+):("([^"]*)"?|\S*)|"([^"]*)"?|(\S+)')
 
 def norm(s):
 	''' lower case, accents removed: "Mötley Crüe" -> "motley crue", "Ágætis" -> "agaetis", "Altın" -> "altin" '''
-	s = unicodedata.normalize('NFKD', str(s or ''))
+	s = str(s or '')
+	if s.isascii(): return s.lower() # nothing to fold
+	s = unicodedata.normalize('NFKD', s)
 	s = ''.join(c for c in s if not unicodedata.combining(c)).lower()
 	return _foldRe.sub(lambda m: _fold[m.group(0)], s)
 

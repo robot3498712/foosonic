@@ -16,7 +16,7 @@
 		<script src="/static/script.js"></script>
 		<title>foosonic</title>
 	</head>
-	<body>
+	<body data-popin="{{ 'on' if popin else 'off' }}">
 		<div id="content">
 			<div class="ctrl-container">
 				<div class="sess-bar hidden">
@@ -46,9 +46,8 @@
 		</div>
 		<div class="foo-container bar-skin hidden" role="toolbar" aria-label="Selected albums">
 			<span id="foo-count"></span>
-			<span class="group mode-switch" role="group" aria-label="Actions">
-				<button type="button" class="btn" data-mode="foo" title="foobar actions" aria-pressed="true">foobar</button>
-				<button type="button" class="btn" data-mode="sess" title="Session actions" aria-pressed="false">session</button>
+			<span class="group mode-switch">
+				<button type="button" class="btn" id="mode-switch">&#8644; session</button>
 			</span>
 			<span class="group target target-remote foo-only" title="Add to the remote foobar">
 				<span class="group-label">

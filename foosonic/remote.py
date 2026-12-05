@@ -59,23 +59,25 @@ class Server(Thread):
 # end Server()
 
 def _request(s, q, e):
-	import requests
-	from base64 import b64decode
+	from urllib.request import Request, urlopen
+	from urllib.error import HTTPError
+	from urllib.parse import urlencode
+	from base64 import b64decode, b64encode
 	try:
 		e.wait()    # wait for startup
 		_ = q.get() # wait for playlist
 	except:
 		return
 	try:
-		requests.get(
-			url = s['foo_httpcontrol']['url'],
-			auth = requests.auth.HTTPBasicAuth(s['foo_httpcontrol']['user'], b64decode(s['foo_httpcontrol']['pswd']).decode("utf-8")),
-			params = {
-				'cmd': 'CmdLine',
-				'param1': f"/add http://{s['remote']['ip']}:{s['remote']['port']}/cache/playlist.m3u8",
-			},
-			timeout = 3,
-		)
+		c = s['foo_httpcontrol']
+		auth = b64encode(f"{c['user']}:{b64decode(c['pswd']).decode('utf-8')}".encode('latin1')).decode('ascii')
+		query = urlencode({
+			'cmd': 'CmdLine',
+			'param1': f"/add http://{s['remote']['ip']}:{s['remote']['port']}/cache/playlist.m3u8",
+		})
+		req = Request(f"{c['url']}{'&' if '?' in c['url'] else '?'}{query}", headers={'Authorization': f"Basic {auth}"})
+		with urlopen(req, timeout=3): pass
+	except HTTPError: pass # an error status as before (requests didn't raise on it): only no answer counts as failed
 	except: # shut down the server gracefully
 		print("adding playlist failed")
 		server.shutdown()

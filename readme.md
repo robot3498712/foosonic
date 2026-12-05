@@ -1,6 +1,6 @@
 # foosonic
 
-## [0.3.0] (2026-12-03)
+## [0.3.1] (2026-12-05)
 
 Changes since 0.2.7:
 * Combined search: `-s` `-y` `-g` and the new `-ar` work together, also as keywords (`year:` `genre:` `artist:`), with `!` to exclude. `-s` now also matches artist names. Backed by a local album catalog, refreshed weekly (configurable), after `--scan`, or with `-ual`.
@@ -10,6 +10,8 @@ Changes since 0.2.7:
 * Web app: filter field, select all, cover preview on hover, foobar-style action bar, faster loading.
 * Web app sessions: open, rename and delete sessions, add albums to a session or a new one, remove albums. See Web app below.
 * Starlog: a scratchpad session, filled with the star on each album in the web app; always first in the session lists.
+* Web app: cover pop-in beside the album, only once the mouse rests (not while scrolling); can be turned off (`popin` in _config.py). One ⇄ switch in the action bar.
+* Faster: connections to the server are kept open (requests up to ~50x faster: searches, adds, covers), faster album search. `requests` no longer needed.
 * Cache updates renamed for consistency and combinable: `-ug` genres, `-uar` artists (was `-ua`), `-ual` albums, `-uall` all three. Genre and artist lists are also refreshed after `--scan`.
 
 Fixes:
@@ -73,7 +75,9 @@ Album searches use a local catalog (cache/albums.obj). It picks up added and rem
 
 Shows the list currently shown in foosonic, with cover art; reload the page after picking another list. `/` focuses the filter, arrow keys change pages, Esc clears the selection. Songs (e.g. an artist's tracks on other albums) are listed under a heading after the albums.
 
-Selecting albums brings up the action bar. Its **foobar | session** switch chooses which actions it shows:
+The pop-in (enlarged cover beside the album when the mouse rests on it) can be turned off with `'popin': False` in the `web` section of `server` in _config.py; the zoom button still works.
+
+Selecting albums brings up the action bar. **⇄** switches between its foobar and session actions:
 * **foobar**: add to the remote foobar or to foobar on this machine (file system or stream), open the album directory.
 * **session**: **add to…** stores the selection in a new session (type a name, Enter) or adds it to an existing one. **remove** takes it out of the session shown; removing the last album deletes the session, as in the CLI.
 
@@ -94,6 +98,9 @@ The **starlog** is a scratchpad session: the ☆ on an album (top right, on hove
 
 * Feature: Dynamic sessions
     * Store originating queries and implement automatic updates.
+
+* Feature: Web app album details
+    * Show an album's details (file listing), as in the CLI.
 
 * Bugs / Known issues
     * Minimal exception handling (py-sonic errors not dealt with yet)

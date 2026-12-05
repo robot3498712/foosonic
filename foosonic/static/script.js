@@ -49,17 +49,20 @@ var lightbox = {
 	}
 };
 
-// hover preview: enlarged cover below (or above) the tile after a short rest of the mouse
+// hover preview: enlarged cover beside the tile (right, else left) once the mouse rests on it
 var popin = {
-	delay: 250, // ms
-	min: 240, // px; smallest size when shrunk to fit above / below
+	delay: 150, // ms of rest
+	warm: 60, // ms when moving on from an open pop-in
+	min: 240, // px; smallest size when shrunk to fit
 	el: null,
 	img: null,
-	grace: 400, // ms the backdrop stays after leaving a cover
+	grace: 100, // ms the backdrop stays after leaving a cover
 	cover: null,
 	timer: null,
 	bd: null,
 	bdTimer: null,
+	x: null, // last mouse position over a cover
+	y: null,
 	init: function() {
 		popin.bd = document.createElement("div");
 		popin.bd.className = "popin-backdrop";
@@ -73,10 +76,21 @@ var popin = {
 		popin.el.appendChild(popin.img);
 		document.body.appendChild(popin.el);
 	},
-	schedule: function(cover) {
+	// mouse moved over a cover: (re)start the rest timer.
+	// content scrolled under a resting mouse doesn't count; the star and zoom buttons open no pop-in (an open one stays)
+	move: function(cover, ev) {
+		if (ev.target.closest('.star, .zoom')) {
+			if (cover !== popin.cover) clearTimeout(popin.timer);
+			return;
+		}
+		if (ev.screenX === popin.x && ev.screenY === popin.y) return;
+		popin.x = ev.screenX;
+		popin.y = ev.screenY;
+		if (cover === popin.cover) return; // shown already
 		clearTimeout(popin.timer);
 		clearTimeout(popin.bdTimer); // a backdrop still up from the last cover stays up
-		popin.timer = setTimeout(function() { popin.show(cover); }, popin.delay);
+		popin.timer = setTimeout(function() { popin.show(cover); },
+			popin.bd.classList.contains('show') ? popin.warm : popin.delay);
 	},
 	show: function(cover) {
 		let thumb = cover.querySelector('img');
@@ -86,8 +100,8 @@ var popin = {
 			return;
 		}
 		popin.cover = cover;
-		$('.tile.popin-src').removeClass('popin-src');
-		$(cover).closest('.tile').addClass('popin-src');
+		$('.tile.popin-src').removeClass('popin-src popin-flip');
+		let tile = $(cover).closest('.tile').addClass('popin-src');
 		clearTimeout(popin.bdTimer);
 		popin.bd.classList.add('show');
 
@@ -100,8 +114,8 @@ var popin = {
 		};
 		pre.src = full;
 
-		// below the cover if there is room, else above; between the top bar and the action bar.
-		// neither fits: the side with more room, shrunk to fit (not below popin.min)
+		// one edge on the cover's middle line: right of it if there is room, else the side with more;
+		// vertically centered on the cover, between the top bar and the action bar; shrunk to fit (not below popin.min)
 		let el = popin.el;
 		el.style.width = ''; // back to the css size
 		let r = cover.getBoundingClientRect(),
@@ -109,30 +123,30 @@ var popin = {
 			m = 12,
 			minTop = m,
 			maxBottom = window.innerHeight - m,
-			left, top
+			midX = r.left + r.width / 2,
+			midY = r.top + r.height / 2,
+			right = window.innerWidth - m - midX,
+			left = midX - m,
+			x, y
 		;
 		let bar = document.querySelector('.ctrl-container:not(.hidden)');
 		if (bar) minTop = Math.max(minTop, bar.getBoundingClientRect().bottom + m);
 		bar = document.querySelector('.foo-container:not(.hidden)');
 		if (bar) maxBottom = Math.min(maxBottom, bar.getBoundingClientRect().top - m);
 
-		let below = maxBottom - (r.bottom + m),
-			above = (r.top - m) - minTop;
-		if (below < size && above < size) {
-			size = Math.max(popin.min, Math.min(size, Math.max(below, above)));
-			el.style.width = `${size}px`;
-		}
-		if (below >= size || below >= above) top = r.bottom + m;
-		else top = r.top - m - size;
-		top = Math.min(Math.max(minTop, top), maxBottom - size);
-		left = r.left + r.width / 2 - size / 2;
-		left = Math.min(Math.max(m, left), window.innerWidth - size - m);
+		let toRight = right >= size || right >= left,
+			fit = Math.max(popin.min, Math.min(size, toRight ? right : left, maxBottom - minTop));
+		if (fit !== size) el.style.width = `${size = fit}px`;
+		x = toRight ? midX : midX - size;
+		tile.toggleClass('popin-flip', toRight); // star and zoom button to the uncovered left half
+		x = Math.min(Math.max(m, x), window.innerWidth - size - m);
+		y = Math.min(Math.max(minTop, midY - size / 2), maxBottom - size);
 
 		el.classList.remove('show');
-		el.style.left = `${left}px`;
-		el.style.top = `${top}px`;
+		el.style.left = `${x}px`;
+		el.style.top = `${y}px`;
 		// grow out of the hovered cover
-		el.style.transformOrigin = `${r.left + r.width / 2 - left}px ${r.top + r.height / 2 - top}px`;
+		el.style.transformOrigin = `${midX - x}px ${midY - y}px`;
 		void el.offsetWidth; // restart the transition
 		el.classList.add('show');
 	},
@@ -153,7 +167,7 @@ var popin = {
 		popin.timer = null;
 		popin.cover = null;
 		if (popin.el) popin.el.classList.remove('show');
-		$('.tile.popin-src').removeClass('popin-src');
+		$('.tile.popin-src').removeClass('popin-src popin-flip');
 	}
 };
 
@@ -595,9 +609,7 @@ var toast = {
 function setBarMode(mode) {
 	barMode = mode == 'sess' ? 'sess' : 'foo';
 	$('.foo-container').toggleClass('mode-sess', barMode == 'sess');
-	$('.mode-switch .btn').each(function() {
-		this.setAttribute('aria-pressed', this.dataset.mode == barMode ? 'true' : 'false');
-	});
+	$('#mode-switch').text(barMode == 'sess' ? '⇄ foobar' : '⇄ session'); // the other mode
 	try { localStorage.barMode = barMode; } catch (e) {}
 	sessMenu.close();
 }
@@ -928,10 +940,10 @@ document.addEventListener("DOMContentLoaded", function(event) {
 		onClickAlbum(this);
 	});
 
-	// pop-in only where a real mouse can hover
-	if (window.matchMedia("(hover: hover)").matches) {
+	// pop-in only where a real mouse can hover, and unless turned off (popin in the web config)
+	if (document.body.dataset.popin !== 'off' && window.matchMedia("(hover: hover)").matches) {
 		popin.init();
-		$(container).on('mouseenter', '.cover', function() { popin.schedule(this); });
+		$(container).on('mousemove', '.cover', function(ev) { popin.move(this, ev.originalEvent); });
 		$(container).on('mouseleave', '.cover', popin.leave);
 		window.addEventListener('scroll', popin.hide, { passive: true });
 		window.addEventListener('blur', popin.hide);
@@ -1005,7 +1017,7 @@ document.addEventListener("DOMContentLoaded", function(event) {
 	$('#select-all').click(onSelectAll);
 
 	// sessions
-	$('.mode-switch .btn').click(function() { setBarMode(this.dataset.mode); });
+	$('#mode-switch').click(function() { setBarMode(barMode == 'sess' ? 'foo' : 'sess'); });
 	$('#sess-add').click(function() {
 		if (sessMenu.isOpen()) sessMenu.close();
 		else sessMenu.open();

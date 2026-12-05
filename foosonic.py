@@ -1184,6 +1184,7 @@ def wndPopper():
 			except: pass
 
 def qCloser(qin, qout):
+	if not hasattr(qin, 'cancel_join_thread'): return # in-process queues
 	qin.close()
 	qout.close()
 	qin.cancel_join_thread()
@@ -1211,7 +1212,7 @@ def show(fn):
 			p[0].start()
 
 		case web.app:
-			_state.web = p = tmake(web.run)
+			_state.web = p = tmake(web.run, local=True)
 			p[0].start()
 
 		case window.coverArt | window.manual:
@@ -1286,7 +1287,7 @@ def show(fn):
 			# a more sophisticated approach will yield bool result
 			qout.put(None)
 		elif r == "\x30":
-			qout.put(_state.choices)
+			qout.put(list(_state.choices)) # shallow copy: the web thread reads it while this one goes on
 		elif r.startswith("\x40\0"):
 			# web app: session request (json), reply a dict
 			qout.put(webSess(r[2:]))
@@ -1307,8 +1308,9 @@ def pmake(target, tty=None):
 		return (Process(target=target, daemon=True, args=(*qe, evTerm, tty)), *qe)
 	return (Process(target=target, daemon=True, args=(*qe, evTerm)), *qe)
 
-def tmake(target):
-	qe = (mpQueue(), mpQueue(), mpEvent(), mpEvent())
+def tmake(target, local=False):
+	''' local: in-process queues and events, nothing pickled (the web app); else as pmake (remote relies on closed queues raising) '''
+	qe = (Queue(), Queue(), tEvent(), tEvent()) if local else (mpQueue(), mpQueue(), mpEvent(), mpEvent())
 	return (Thread(target=target, daemon=True, args=(*qe,)), *qe)
 
 def pman():
@@ -1356,7 +1358,7 @@ def main():
 	clean()
 
 	parser = ArgumentParser(description='foosonic client')
-	parser.add_argument('-v', '--version', action='version', version='0.3.0')
+	parser.add_argument('-v', '--version', action='version', version='0.3.1')
 	parser.add_argument('-a', '--add', help='add to foobar, such as <id1>[,<id2>]', required=False)
 	parser.add_argument('-f', '--foo', help='set foo: local | remote', required=False)
 	parser.add_argument('-l', '--size', help='list size, such as 50: start list (newest, random; default 25) and -s -y -g -ar results (default all); genres and artists picked in the app are always listed in full', required=False)
@@ -1480,6 +1482,7 @@ if __name__ == "__main__":
 	import sys, os, re, pickle, itertools
 	from multiprocessing import (Event as mpEvent, Queue as mpQueue, Process)
 	from threading import (Event as tEvent, Thread, Lock)
+	from queue import Queue
 	from concurrent.futures import ThreadPoolExecutor, as_completed
 	from functools import partial
 	from glob import glob

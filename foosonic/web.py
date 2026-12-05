@@ -111,7 +111,8 @@ class Server():
 		# the starlog's ids, to show their stars
 		r, err = self._sess({'op': 'starred'})
 		starred = r['ids'] if r else []
-		return self.render_template('index.html', data=self._js(d), session=self._js(session), starred=self._js(starred))
+		return self.render_template('index.html', data=self._js(d), session=self._js(session), starred=self._js(starred),
+			popin=self.state.server['web'].get('popin', True))
 
 	# --- sessions: handled by the main process (foosonic.webSess)
 

@@ -45,7 +45,8 @@ cfg.server = {
 	'web': {
 		'listen': '0.0.0.0',
 		'ip': '127.0.0.1',
-		'port': 8081
+		'port': 8081,
+		'popin': True # enlarged cover beside the album when the mouse rests on it
 	},
 	'foo_httpcontrol': {
 		'url': 'http://192.168.0.2:8080/default/',
