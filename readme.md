@@ -1,5 +1,21 @@
 # foosonic
 
+## [0.4.0] (2026-12-18)
+
+Changes since 0.3.1:
+* Web app: keyboard navigation and a shortcut help (`H`). See Web app below.
+* Web app: **details** for a selected album (metadata and tracks); more compact action bar; selection checkmark in the middle of the cover.
+* Album details (CLI and web app): duration in h m s, created date in readable UTC.
+* The included py-sonic is updated to 1.2.0.
+
+Fixes:
+* `-l` could list more albums than asked for.
+* Albums added to the server could be missed by the local catalog.
+* Cancelling the mode prompt when adding to foobar now adds nothing.
+* Back (alt-left), the filter text and the session lists behave more consistently.
+* Remote: gives up after 15 s if foobar doesn't fetch the playlist.
+* Web app: the same album listed twice is selected as one; an album unstarred in the open starlog leaves the list.
+
 ## [0.3.1] (2026-12-05)
 
 Changes since 0.2.7:
@@ -73,13 +89,18 @@ Album searches use a local catalog (cache/albums.obj). It picks up added and rem
 
 ### Web app
 
-Shows the list currently shown in foosonic, with cover art; reload the page after picking another list. `/` focuses the filter, arrow keys change pages, Esc clears the selection. Songs (e.g. an artist's tracks on other albums) are listed under a heading after the albums.
+Shows the list currently shown in foosonic, with cover art; reload the page after picking another list. Songs (e.g. an artist's tracks on other albums) are listed under a heading after the albums.
+
+**Keyboard:** Left / Right move through tiles or flip through covers and details, Up / Down move by row. Shift+Left / Shift+Right change pages. Enter / Space toggle the focused tile. `D` opens details, `I` opens the cover, and `B` focuses the action bar.
+`/` focuses the filter, and Enter applies it and focuses the first result. Esc closes the open layer first, then clears the selection on a separate press. `H` (or **?** beside Sessions) opens shortcut help.
 
 The pop-in (enlarged cover beside the album when the mouse rests on it) can be turned off with `'popin': False` in the `web` section of `server` in _config.py; the zoom button still works.
 
-Selecting albums brings up the action bar. **⇄** switches between its foobar and session actions:
-* **foobar**: add to the remote foobar or to foobar on this machine (file system or stream), open the album directory.
+Selecting albums brings up the action bar. **⇄ sess** / **⇄ foo** switches between its foobar and session actions. **×** clears the selection.
+* **foobar**: add to **remote** or **local** foobar with **fs** (file system) or **stream**.
 * **session**: **add to…** stores the selection in a new session (type a name, Enter) or adds it to an existing one. **remove** takes it out of the session shown; removing the last album deletes the session, as in the CLI.
+
+With one album selected, **open dir** opens its directory and **details** shows its metadata and tracks. Esc or the close button closes the details and keeps the selection. Created dates in the CLI and web details are shown in UTC.
 
 The **starlog** is a scratchpad session: the ☆ on an album (top right, on hover) adds it, ★ takes it out again; albums in the starlog keep their ★. It is always first in the session lists (web app and alt-s), can't be renamed, and **clear** in the session list empties it. Otherwise it is a session like the others: open it, add to foobar, or move its albums into a proper session with **add to…**. In the CLI it is listed while it has entries.
 
@@ -98,9 +119,6 @@ The **starlog** is a scratchpad session: the ☆ on an album (top right, on hove
 
 * Feature: Dynamic sessions
     * Store originating queries and implement automatic updates.
-
-* Feature: Web app album details
-    * Show an album's details (file listing), as in the CLI.
 
 * Bugs / Known issues
     * Minimal exception handling (py-sonic errors not dealt with yet)

@@ -12,7 +12,8 @@ class _State:
 		self.procs = deque(maxlen=20)
 		self.wndQs = deque()
 		self.iter = tEvent()
-		self.web = self.remote = (None,) * 5
+		self.web = (None,) * 5
+		self.remote = None
 		self.seen = set()
 		self.choices = []
 		self.sessions = []
@@ -50,8 +51,8 @@ class Page:
 		'''
 		don't use dict.update(), which introduces weird inconsistencies
 		'''
-		for i in itertools.count(start=1):
-			if evTerm.is_set(): break
+		while not evTerm.is_set():
+			_psize = min(_psize, self._size - _offset)
 			match self._key:
 
 				case 'albumList':
@@ -86,8 +87,7 @@ class Page:
 			except: pass
 
 			if (_len < _psize) or (self._len >= self._size): break
-			_offset = _psize * i
-		# end FOR
+			_offset += _psize
 	# end fetch()
 
 class Choice(dict):
@@ -133,18 +133,9 @@ def tWndManual():
 
 ''' --------------- remotes ---------------  '''
 
-def tRemote(m3ufile=None):
-	if m3ufile:
-		state.serve = m3ufile
-		t = Thread(target=show, args=[remote.playlist])
-		t.daemon = True
-		return t.start()
-	while not evTerm.is_set():
-		(*_, qout, _, _) = _state.remote
-		try: qout.put(None)
-		except ValueError: sleep(0.05)
-		except Exception as e: raise e
-		else: break
+def tRemote(m3ufile):
+	_state.remote = Thread(target=remote.run, args=[cfg.server, m3ufile], daemon=True)
+	_state.remote.start()
 
 
 ''' --------------- webapps ---------------  '''
@@ -172,9 +163,10 @@ def dlgMode():
 	show(prompt.mode)
 	if state.sig == "\x08":
 		clear()
-		return _state.call.append(lambda: listAlbums())
+		return False
 	if state.selChoice in ["stream", "file system"]:
 		args['mode'] = state.selChoice
+	return True
 
 def dlgAction(ids=[]):
 	if not ids: ids = state.selChoice
@@ -184,9 +176,10 @@ def dlgAction(ids=[]):
 	else:
 		show(prompt.action)
 
+	back = listStations if state.type == 'radio' else listAlbums
 	if state.sig == "\x08":
 		clear()
-		return _state.call.append(lambda: listAlbums())
+		return _state.call.append(back)
 
 	if state.sig == "\x05":
 		clear()
@@ -195,18 +188,18 @@ def dlgAction(ids=[]):
 
 	if state.selChoice == "print details":
 		if state.type == 'radio': # just ignore it
-			return _state.call.pop()
+			return _state.call.append(back)
 		args['action'] = state.selChoice
 		_state.call.append(lambda: dlgBackToList())
 		return _state.call.append(lambda: getAlbumDetailsById(ids[0]))
 
 	if state.selChoice.startswith("add to foobar"):
-		args['action'] = state.selChoice
-		args['foo'] = state.selChoice
+		action = state.selChoice
+		if not args['mode'] and state.type != 'radio' and not dlgMode():
+			return _state.call.append(back)
+		args['action'] = args['foo'] = action
 		_state.call.append(lambda: dlgBackToList())
 		_state.call.append(lambda: add(ids))
-		if not args['mode'] and state.type != 'radio':
-			_state.call.append(lambda: dlgMode())
 
 
 ''' --------------- history ---------------
@@ -270,6 +263,7 @@ def listSessions():
 		_state.sessions = sessList()
 	if not len(_state.sessions):
 		print("no sessions")
+		histReturn()
 	else:
 		show(prompt.listSessions)
 		if state.sig == "\x08":
@@ -299,8 +293,9 @@ def listSessions():
 			sess = sessLoad(fp)
 			state.fuzzy['session'] = sess['name']
 			show(prompt.nameSession)
+			state.fuzzy['session'] = None
 			if state.sig != "\x08":
-				_state.sessions, state.fuzzy['session'] = [], None
+				_state.sessions = []
 				sessSave(fp, state.selChoice, sess['choices'])
 			return clear()
 
@@ -317,11 +312,10 @@ def listStations():
 
 	if state.sig == "\x06":
 		urls = state.selChoice
-		_state.call.append(lambda: listStations())
-		_state.call.append(lambda: add(urls))
 		if not args['foo']:
 			return _state.call.append(lambda: dlgAction(urls))
-		return
+		_state.call.append(listStations)
+		return _state.call.append(lambda: add(urls))
 
 	if state.sig == "\x08":
 		histReturn()
@@ -346,17 +340,20 @@ def listAlbums():
 
 	if state.sig == "\x06":
 		alIDs = state.selChoice
-		_state.call.append(lambda: listAlbums())
-		_state.call.append(lambda: add(alIDs))
 		if not args['foo']:
 			return _state.call.append(lambda: dlgAction(alIDs))
-		if not args['mode']:
-			return _state.call.append(lambda: dlgMode())
+		_state.call.append(listAlbums)
+		if args['mode'] or dlgMode():
+			_state.call.append(lambda: add(alIDs))
 		return
 
 	if state.sig == "\x08": # back; without history: reload
 		clear()
-		histGo(_state.back, _state.fwd)
+		if not histGo(_state.back, _state.fwd) and state.type == 'session':
+			if not histLoad(_state.shown):
+				_state.shown = None
+				return _state.call.append(listSessions)
+			histSet(_state.shown)
 		return _state.call.append(lambda: listAlbums())
 
 	if state.sig == "\x18": # forward
@@ -759,38 +756,66 @@ def getAlbumPathById(id):
 			return os.path.dirname(os.path.abspath(path))
 	return None
 
+def formatAlbumCreated(value):
+	if not isinstance(value, str): return value
+	# Python 3.10 accepts microseconds and numeric offsets.
+	iso = re.sub(r'(?<=\d)[.,](\d+)', lambda match: '.' + match[1][:6].ljust(6, '0'), value)
+	if iso.endswith('Z'): iso = iso[:-1] + '+00:00'
+	try:
+		created = datetime.fromisoformat(iso)
+		if created.tzinfo is None: return value
+		created = created.astimezone(timezone.utc)
+	except (ValueError, OverflowError):
+		return value
+	months = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
+	return f"{created.day} {months[created.month - 1]} {created.year}, {created:%H:%M} UTC"
+
+def formatDuration(seconds):
+	if not isinstance(seconds, (int, float)) or seconds < 0: return None
+	m, s = divmod(int(seconds), 60)
+	h, m = divmod(m, 60)
+	if h: return f"{h}h {m}m {s}s"
+	return f"{m}m {s}s" if m else f"{s}s"
+
+def albumDetails(id):
+	album = _state.connector.conn.getAlbum(id)['album']
+	details = {key: album.get(key) for key in (
+		'artist', 'album', 'name', 'title', 'year', 'genre', 'songCount', 'duration',
+		'created', 'artistId', 'id', 'coverArt')}
+	details['created'] = formatAlbumCreated(details['created'])
+	details['durationText'] = formatDuration(details['duration'])
+	details['tracks'] = [{key: song.get(key) for key in ('track', 'artist', 'title')}
+		for song in (album.get('song') or [])]
+	if details['songCount'] is None: details['songCount'] = len(details['tracks'])
+	return details
+
 def getAlbumDetailsById(id):
 	if not id: return _state.call.pop()
-	r = _state.connector.conn.getAlbum(id)
-	if not 'songCount' in r['album'] or not r['album']['songCount']:
+	try:
+		details = albumDetails(id)
+	except Exception:
+		return print("album details unavailable")
+	if not details['songCount']:
 		return print("invalid album or songcount is zero")
 
-	prop, al, alArtist = [], None, None
-	if r['album']['artist']:
-		alArtist = r['album']['artist']
-		prop.append(f"{'artist'.ljust(10)}: {r['album']['artist']}")
-	if al := r['album']['album']: prop.append(f"{'album'.ljust(10)}: {r['album']['album']}")
-	if al != r['album']['name']: prop.append(f"{'name'.ljust(10)}: {r['album']['name']}")
-	if al != r['album']['title']: prop.append(f"{'title'.ljust(10)}: {r['album']['title']}")
-
-	if 'year' in r['album'] and r['album']['year']: prop.append(f"{'year'.ljust(10)}: {r['album']['year']}")
-	if 'genre' in r['album'] and r['album']['genre']: prop.append(f"{'genre'.ljust(10)}: {r['album']['genre']}")
-	if r['album']['songCount']: prop.append(f"{'songCount'.ljust(10)}: {r['album']['songCount']}")
+	prop = []
+	for key in ('artist', 'album', 'name', 'title', 'year', 'genre', 'songCount'):
+		value = details[key]
+		if value and (key not in ('name', 'title') or value != details['album']):
+			prop.append(f"{key.ljust(10)}: {value}")
 
 	prop.append(f"{'tracks'.ljust(10)}:")
-	for song in r['album']['song']:
-		if alArtist == song['artist']:
-			prop.append(f"{(f"{song['track'] if 'track' in song else 0}").rjust(3)} - {song['title']}")
-		else:
-			prop.append(f"{(f"{song['track'] if 'track' in song else 0}").rjust(3)} - {song['artist']} - {song['title']}")
+	for song in details['tracks']:
+		artist = song['artist']
+		title = song['title'] or ''
+		if artist and details['artist'] != artist: title = f"{artist} - {title}"
+		prop.append(f"{str(song['track'] or 0).rjust(3)} - {title}")
 
 	prop.append('')
-	if r['album']['duration']:
-		prop.append(f"{'duration'.ljust(10)}: {r['album']['duration']} ({ceil(r['album']['duration'] / 60)}m)")
-	if r['album']['created']: prop.append(f"{'created'.ljust(10)}: {r['album']['created']}")
-	if r['album']['artistId']: prop.append(f"{'artistId'.ljust(10)}: {r['album']['artistId']}")
-	if r['album']['id']: prop.append(f"{'albumId'.ljust(10)}: {r['album']['id']}")
-	if 'coverArt' in r['album'] and r['album']['coverArt']: prop.append(f"{'coverArt'.ljust(10)}: {r['album']['coverArt']}")
+	if duration := details['duration']:
+		prop.append(f"{'duration'.ljust(10)}: {duration} ({details['durationText']})")
+	for key, label in (('created', 'created'), ('artistId', 'artistId'), ('id', 'albumId'), ('coverArt', 'coverArt')):
+		if value := details[key]: prop.append(f"{label.ljust(10)}: {value}")
 
 	_state.alProp = prop
 	state.alId = id
@@ -816,7 +841,6 @@ def add(ids, silent=False, foo=None, mode=None):
 	if mode is None: mode = args['mode']
 	_state._data, fnx, tasks, step, header, m3ufile = {}, [], [], 50, False, os.path.join(sd, f"./cache/{int(time())}.m3u8")
 	ids = deque([str(x) for x in ids if x is not None])
-	if (foo and "remote" in foo): tRemote(m3ufile)
 	with open(m3ufile, mode="a", encoding="utf8") as fh:	
 		for id in ids:
 			if not "://" in id:
@@ -860,13 +884,11 @@ def add(ids, silent=False, foo=None, mode=None):
 	try:
 		if os.stat(m3ufile).st_size < 12: raise ValueError
 		if (foo and "remote" in foo):
-			tRemote()
+			tRemote(m3ufile)
 		else:
 			p = Popen([cfg.foo, '/add', m3ufile])
 	except Exception as e:
 		if not silent: print(f"error adding playlist: {e}")
-	else:
-		state._remote = True
 
 # threadpool dispatch
 def tAddAlbumById(id):
@@ -988,7 +1010,7 @@ def joinChoices(albums, songs):
 
 def getSessions():
 	''' c-s in the album list: store all or the selected albums as a new session, or add them to one '''
-	state.type, _state.sessions, alIds = state.ltype, [], state.selChoice
+	_state.sessions, alIds = [], state.selChoice
 
 	_state.call.append(lambda: listAlbums())
 	show(prompt.modeSession)
@@ -999,7 +1021,7 @@ def getSessions():
 
 	_state.sessions = sessList()
 	if len(_state.sessions):
-		show(prompt.listSessions)
+		show(prompt.pickSession)
 		if state.sig == "\x08":
 			return clear()
 		if state.sig != "\x2B": # a session picked; c-a: new one
@@ -1194,11 +1216,11 @@ def show(fn):
 	shareState = copy(state)
 	if fn in {prompt.listAlbums, prompt.listArtists, prompt.listGenres}:
 		shareState.choices = _state.choices
-	elif fn in {prompt.listSessions}:
+	elif fn in {prompt.listSessions, prompt.pickSession}:
 		shareState.sessions = _state.sessions
 	elif fn in {prompt.getAlbumDetailsById}:
 		shareState.alProp = _state.alProp
-	elif fn in {web.app, remote.playlist}:
+	elif fn == web.app:
 		shareState.server = cfg.server
 	else:
 		shareState.mode = args['mode']
@@ -1207,10 +1229,6 @@ def show(fn):
 
 	# threaded modules spin up on demand
 	match fn:
-		case remote.playlist:
-			_state.remote = p = tmake(remote.run)
-			p[0].start()
-
 		case web.app:
 			_state.web = p = tmake(web.run, local=True)
 			p[0].start()
@@ -1248,7 +1266,6 @@ def show(fn):
 
 		# instructions not requiring a new prompt
 		if r == "\x00":
-			if hasattr(state, '_remote'): del state._remote
 			if len(_state.wndQs): wndPopper()
 			return qCloser(qin, qout)
 		elif r.startswith("\x01"):
@@ -1266,6 +1283,13 @@ def show(fn):
 			except Exception:
 				ok = False
 			qout.put(ok)
+		elif r.startswith("\x03\0"):
+			# web app: look up details using the main thread's connection
+			try:
+				details = albumDetails(r.split("\0", 1)[1])
+			except Exception:
+				details = None
+			qout.put(details)
 		elif r.startswith("\x07"):
 			try:
 				alId = (r.split("\0"))[1]
@@ -1309,7 +1333,7 @@ def pmake(target, tty=None):
 	return (Process(target=target, daemon=True, args=(*qe, evTerm)), *qe)
 
 def tmake(target, local=False):
-	''' local: in-process queues and events, nothing pickled (the web app); else as pmake (remote relies on closed queues raising) '''
+	''' local: in-process queues and events, nothing pickled (the web app) '''
 	qe = (Queue(), Queue(), tEvent(), tEvent()) if local else (mpQueue(), mpQueue(), mpEvent(), mpEvent())
 	return (Thread(target=target, daemon=True, args=(*qe,)), *qe)
 
@@ -1341,8 +1365,7 @@ def dispatch(man=True, exit=True):
 				if not _call: raise IndexError
 			except IndexError: break
 			_call()
-		if (args['foo'] and "remote" in args['foo']):
-			while hasattr(state, '_remote'): sleep(0.05)
+		if _state.remote is not None: _state.remote.join()
 	except KeyboardInterrupt: pass
 	except Exception as e: raise e
 	finally:
@@ -1358,7 +1381,7 @@ def main():
 	clean()
 
 	parser = ArgumentParser(description='foosonic client')
-	parser.add_argument('-v', '--version', action='version', version='0.3.1')
+	parser.add_argument('-v', '--version', action='version', version='0.4.0')
 	parser.add_argument('-a', '--add', help='add to foobar, such as <id1>[,<id2>]', required=False)
 	parser.add_argument('-f', '--foo', help='set foo: local | remote', required=False)
 	parser.add_argument('-l', '--size', help='list size, such as 50: start list (newest, random; default 25) and -s -y -g -ar results (default all); genres and artists picked in the app are always listed in full', required=False)
@@ -1491,8 +1514,8 @@ if __name__ == "__main__":
 	from copy import copy
 	from collections import deque
 	from time import time, strftime, localtime, sleep
+	from datetime import datetime, timezone
 	from random import shuffle
-	from math import ceil
 	from tqdm import tqdm
 	from foosonic import prompt, window, remote, web, connection, query, catalog
 	from _config import cfg

@@ -39,7 +39,7 @@ class Connection(object):
     def __init__(self, baseUrl, username=None, password=None, port=4040,
             serverPath='/rest', appName='py-sonic', apiVersion=API_VERSION,
             insecure=False, useNetrc=None, legacyAuth=False, useGET=False,
-            salt=None, token=None, userAgent=None):
+            salt=None, token=None, userAgent=None, customHeaders=None):
         """
         This will create a connection to your subsonic server
 
@@ -107,7 +107,10 @@ class Connection(object):
                             URLs can get very long with some API calls
         userAgent:str       If specified, use this User-Agent string in
                             the request header.  If None, the default Python
-                            urllib UA will be used.
+                            urllib UA will be used.  This is basically a
+                            shortcut instead of using `customHeaders`.
+        customHeaders:dict  A dictionary of custom headers that will be sent
+                            with each request.
         """
         self._baseUrl = baseUrl
         self._hostname = baseUrl.split('://')[1].strip()
@@ -117,7 +120,9 @@ class Connection(object):
         self._token = token
         self._legacyAuth = legacyAuth
         self._useGET = useGET
-        self._userAgent = userAgent
+        self._customHeaders = customHeaders if customHeaders else {}
+        if userAgent:
+            self._customHeaders['User-Agent'] = userAgent
 
         self._netrc = None
         if useNetrc is not None:
@@ -167,6 +172,7 @@ class Connection(object):
 
     def setInsecure(self, insecure):
         self._insecure = insecure
+        self._opener = self._getOpener(self._username, self._rawPass)
     insecure = property(lambda s: s._insecure, setInsecure)
 
     def setLegacyAuth(self, lauth):
@@ -1198,7 +1204,7 @@ class Connection(object):
         return res
 
     def getAlbumList2(self, ltype, size=10, offset=0, fromYear=None,
-            toYear=None, genre=None):
+            toYear=None, genre=None, musicFolderId=None):
         """
         since 1.8.0
 
@@ -1220,6 +1226,8 @@ class Connection(object):
                         specify toYear
         genre:str       The name of the genre e.g. "Rock".  You must specify
                         genre if you set the ltype to "byGenre"
+        musicFolderId:int   Only return albums in the music folder with the
+                            given ID.  See getMusicFolders()
 
         Returns a dict like the following:
            {u'albumList2': {u'album': [{u'artist': u'Massive Attack',
@@ -1247,7 +1255,7 @@ class Connection(object):
 
         q = self._getQueryDict({'type': ltype, 'size': size,
             'offset': offset, 'fromYear': fromYear, 'toYear': toYear,
-            'genre': genre})
+            'genre': genre, 'musicFolderId': musicFolderId})
 
         req = self._getRequest(viewName, q)
         res = self._doInfoReq(req)
@@ -1595,9 +1603,12 @@ class Connection(object):
         self._checkStatus(res)
         return res
 
-    def getArtists(self):
+    def getArtists(self, musicFolderId=None):
         """
         since 1.8.0
+
+        musicFolderId:int   The folder id to return artists from.  See
+                            getMusicFolders()
 
         Similar to getIndexes(), but this method uses the ID3 tags to
         determine the artist
@@ -1620,7 +1631,9 @@ class Connection(object):
         methodName = 'getArtists'
         viewName = '%s.view' % methodName
 
-        req = self._getRequest(viewName)
+        q = self._getQueryDict({'musicFolderId': musicFolderId})
+
+        req = self._getRequest(viewName, q)
         res = self._doInfoReq(req)
         self._checkStatus(res)
         return res
@@ -2627,7 +2640,7 @@ class Connection(object):
 
         url = '%s:%d/%s/%s?%s' % (self._baseUrl, self._port,
             self._separateServerPath(), viewName, methodName)
-        req = urllib.request.Request(url)
+        req = urllib.request.Request(url, headers=self._customHeaders)
         res = self._opener.open(req)
         res_msg = res.msg.lower()
         return res_msg == 'ok'
@@ -2636,7 +2649,12 @@ class Connection(object):
     # Private internal methods
     #
     def _getOpener(self, username, passwd):
-        return urllib.request.build_opener()
+        handlers = []
+        if self._insecure:
+            # Accept expired and self-signed certificates.
+            handlers.append(urllib.request.HTTPSHandler(
+                context=ssl._create_unverified_context()))
+        return urllib.request.build_opener(*handlers)
 
     def _getQueryDict(self, d):
         """
@@ -2676,14 +2694,15 @@ class Connection(object):
         qdict.update(query)
         url = '%s:%d/%s/%s' % (self._baseUrl, self._port, self._serverPath,
             viewName)
-        req = urllib.request.Request(url, urlencode(qdict).encode('utf-8'))
+        req = urllib.request.Request(
+            url,
+            urlencode(qdict).encode('utf-8'),
+            headers=self._customHeaders,
+        )
 
         if self._useGET:
             url += '?%s' % urlencode(qdict)
-            req = urllib.request.Request(url)
-
-        if self._userAgent:
-            req.add_header('User-Agent', self._userAgent)
+            req = urllib2.Request(url, headers=self._customHeaders)
 
         return req
 
@@ -2700,14 +2719,15 @@ class Connection(object):
         data.write(urlencode(qdict))
         for i in alist:
             data.write('&%s' % urlencode({listName: i}))
-        req = urllib.request.Request(url, data.getvalue().encode('utf-8'))
+        req = urllib.request.Request(
+            url,
+            data.getvalue().encode('utf-8'),
+            headers=self._customHeaders,
+        )
 
         if self._useGET:
             url += '?%s' % data.getvalue()
-            req = urllib2.Request(url)
-
-        if self._userAgent:
-            req.add_header('User-Agent', self._userAgent)
+            req = urllib2.Request(url, headers=self._customHeaders)
 
         return req
 
@@ -2730,14 +2750,15 @@ class Connection(object):
         for k, l in listMap.items():
             for i in l:
                 data.write('&%s' % urlencode({k: i}))
-        req = urllib.request.Request(url, data.getvalue().encode('utf-8'))
+        req = urllib.request.Request(
+            url,
+            data.getvalue().encode('utf-8'),
+            headers=self._customHeaders,
+        )
 
         if self._useGET:
             url += '?%s' % data.getvalue()
-            req = urllib2.Request(url)
-
-        if self._userAgent:
-            req.add_header('User-Agent', self._userAgent)
+            req = urllib2.Request(url, headers=self._customHeaders)
 
         return req
 

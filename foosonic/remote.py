@@ -1,6 +1,4 @@
-from threading import Thread
-
-server = None
+from threading import Thread, Timer
 
 '''
 https://tedboy.github.io/flask/_modules/werkzeug/serving.html
@@ -9,13 +7,13 @@ https://stackoverflow.com/a/45017691
 https://stackoverflow.com/questions/14888799/disable-console-messages-in-flask-server
 '''
 class Server(Thread):
-	def __init__(self, state, e):
+	def __init__(self, s, m3ufile):
 		Thread.__init__(self)
 		import logging, click
 		from flask import Flask, send_file, after_this_request
 		from werkzeug.serving import make_server
 
-		self.state, self.e = state, e
+		self.m3ufile = m3ufile
 		self.after_this_request, self.send_file = after_this_request, send_file
 
 		app = Flask(__name__)
@@ -27,7 +25,7 @@ class Server(Thread):
 		# app.config['COMPRESS_MIMETYPES'] = ['application/mpegurl']
 		# app.config['COMPRESS_ALGORITHM_STREAMING'] = ['gzip', 'deflate']
 		# Compress(app)
-		self.server = make_server(host=state.server['remote']['listen'], port=state.server['remote']['port'], app=app)
+		self.server = make_server(host=s['remote']['listen'], port=s['remote']['port'], app=app)
 		self.ctx = app.app_context()
 		self.ctx.push()
 
@@ -46,28 +44,22 @@ class Server(Thread):
 			return response
 
 		return self.send_file(
-			self.state.serve,
+			self.m3ufile,
 			as_attachment=True,
 			mimetype='application/mpegurl; charset=utf-8'
 		)
 
 	def run(self):
-		self.e.set()
 		self.server.serve_forever()
 
 	def shutdown(self): self.server.shutdown()
 # end Server()
 
-def _request(s, q, e):
+def _request(s, server):
 	from urllib.request import Request, urlopen
 	from urllib.error import HTTPError
 	from urllib.parse import urlencode
 	from base64 import b64decode, b64encode
-	try:
-		e.wait()    # wait for startup
-		_ = q.get() # wait for playlist
-	except:
-		return
 	try:
 		c = s['foo_httpcontrol']
 		auth = b64encode(f"{c['user']}:{b64decode(c['pswd']).decode('utf-8')}".encode('latin1')).decode('ascii')
@@ -82,26 +74,14 @@ def _request(s, q, e):
 		print("adding playlist failed")
 		server.shutdown()
 
-# define
-def playlist(): pass
-
-def run(qout, qin, evParent, evChild):
-	global server
-	try:
-		evChild.wait()
-	except KeyboardInterrupt:
-		return
-
-	_ = qin.get()
-	state = qin.get()
-
-	req = Thread(target=_request, args=[state.server, qin, evChild])
-	req.daemon = True
-	req.start()
-
-	server = Server(state, evChild)
+def run(s, m3ufile):
+	server = Server(s, m3ufile)
 	server.start()
-	server.join()
-
-	qout.put("\x00")
-	evParent.set()
+	deadline = Timer(15, server.shutdown)
+	deadline.start()
+	Thread(target=_request, args=[s, server], daemon=True).start()
+	try:
+		server.join()
+	finally:
+		deadline.cancel()
+		server.server.server_close()

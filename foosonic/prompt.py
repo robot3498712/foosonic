@@ -143,15 +143,24 @@ def nameSession(state, qout, e):
 
 @task('sessions', 'choices')
 def listSessions(state, qout, e):
+	return _sessionList(state, qout, e, True)
+
+@task('sessions', 'choices')
+def pickSession(state, qout, e):
+	return _sessionList(state, qout, e, False)
+
+def _sessionList(state, qout, e, manage):
 	prompt = inquirer.select(message="Select session", choices=state.sessions,
-		long_instruction="new: c-a / rm: delete / ren: c-r",
+		long_instruction="rm: delete / ren: c-r" if manage else "new: c-a",
 		keybindings={"toggle": [], "toggle-all": [], "toggle-all-true": []},
 		default=None, show_cursor=False, style=style, height="100%")
 	selected = lambda: prompt.content_control.selection["value"]
 	onKey(prompt, "alt-left", "\x08")
-	onKey(prompt, "c-a", "\x2B")
-	onKey(prompt, "delete", "\x15", result=selected)
-	onKey(prompt, "c-r", "\x26", result=selected)
+	if manage:
+		onKey(prompt, "delete", "\x15", result=selected)
+		onKey(prompt, "c-r", "\x26", result=selected)
+	else:
+		onKey(prompt, "c-a", "\x2B")
 	onKeySend(prompt, "alt-h", qout, e, "\x42")
 	return prompt
 
@@ -196,6 +205,7 @@ def listAlbums(state, qout, e):
 	pager(prompt, last=state.numRes - 1)
 
 	def keepIdx():
+		state.fuzzy[state.type] = prompt._get_current_text().strip()
 		state.selChoiceIdx = prompt.content_control.selected_choice_index
 	def keepView(): # for history: cursor and filter text as typed
 		keepIdx()
@@ -205,13 +215,12 @@ def listAlbums(state, qout, e):
 	@prompt.register_kb("c-m") # override {enter} to store selected index
 	def _handle_enter(event):
 		keepIdx()
-		state.fuzzy[state.type] = prompt._get_current_text().strip()
 		prompt._handle_enter(event)
 
-	onKey(prompt, "alt-g", "\x1D")
-	onKey(prompt, "alt-r", "\x1E", when=lambda: state.ltype != "radio")
-	onKey(prompt, "alt-s", "\x1F")
-	onKey(prompt, "alt-a", "\x2D")
+	onKey(prompt, "alt-g", "\x1D", save=keepIdx)
+	onKey(prompt, "alt-r", "\x1E", when=lambda: state.type != "radio", save=keepIdx)
+	onKey(prompt, "alt-s", "\x1F", save=keepIdx)
+	onKey(prompt, "alt-a", "\x2D", save=keepIdx)
 	onKey(prompt, "c-space", "\x06", save=keepIdx, enter=True)
 	onKey(prompt, "alt-left", "\x08", save=keepView)
 	onKey(prompt, "c-s", "\x14", save=keepIdx, enter=True)
@@ -250,6 +259,6 @@ def action(state, qout, e):
 @task()
 def mode(state, qout, e):
 	prompt = inquirer.select(message='Select mode', choices=['file system', 'stream'],
-		default=state.mode, show_cursor=False, style=style, height="100%")
+		default="file system" if state.mode == "fs" else state.mode, show_cursor=False, style=style, height="100%")
 	onKey(prompt, "alt-left", "\x08")
 	return prompt

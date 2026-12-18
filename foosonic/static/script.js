@@ -25,27 +25,28 @@ function hideEl(sel) { $(sel).addClass('hidden'); }
 
 var lightbox = {
 	token: 0,
-	init: function(image, size, src) {
-		let url = (typeof src !== 'undefined') ? src : image.src.replace('/250/', '/');
-		if (image.naturalWidth > size || image.naturalHeight > size) {
-			let token = ++lightbox.token;
-			showWait();
-			let full = new Image();
-			full.alt = "";
-			full.onload = function() {
-				// ignore if closed or superseded meanwhile
-				if (token !== lightbox.token || $('#lightbox').hasClass('hidden')) return;
-				$('#lightbox').empty().append(full);
-			};
-			full.onerror = lightbox.unbox;
-			full.src = url;
-		}
+	tile: null,
+	open: function(tile) {
+		let token = ++lightbox.token, full = new Image();
+		lightbox.tile = tile;
+		popin.hide();
+		showWait();
+		document.getElementById('lightbox').focus({ preventScroll: true });
+		full.alt = "";
+		full.onload = function() {
+			if (token === lightbox.token) $('#lightbox').empty().append(full);
+		};
+		full.onerror = function() {
+			if (token === lightbox.token) lightbox.unbox();
+		};
+		full.src = tile.querySelector('img').dataset.src.replace('/250/', '/');
 	},
 	unbox: function() {
+		if (busy) return;
 		lightbox.token++;
-		hideEl('#curtain');
-		hideEl('#lightbox');
-		$('#lightbox').empty();
+		showWait(true);
+		focusTile(lightbox.tile);
+		lightbox.tile = null;
 	}
 };
 
@@ -171,8 +172,36 @@ var popin = {
 	}
 };
 
+function pageTiles() {
+	return Array.from(document.querySelectorAll('#page-' + onpage + ' .tile'));
+}
+
+function revealTile(tile) {
+	let rect = tile.getBoundingClientRect(),
+		top = document.querySelector('.ctrl-container').getBoundingClientRect().bottom + 4,
+		bar = document.querySelector('.foo-container:not(.hidden)'),
+		bottom = (bar ? bar.offsetTop : window.innerHeight) - 4;
+	if (rect.top < top || rect.height > bottom - top) window.scrollBy(0, rect.top - top);
+	else if (rect.bottom > bottom) window.scrollBy(0, rect.bottom - bottom);
+}
+
+function focusTile(tile) {
+	if (!tile) return;
+	tile.focus({ preventScroll: true });
+	revealTile(tile);
+}
+
+// the tile one row up (-1) or down (1), nearest in x; rows differ around the songs heading
+function rowTile(tiles, tile, step) {
+	let rows = [...new Set(tiles.map(t => t.offsetTop))],
+		top = rows[rows.indexOf(tile.offsetTop) + step],
+		dist = t => Math.abs(t.offsetLeft - tile.offsetLeft);
+	return tiles.filter(t => t.offsetTop === top).sort((a, b) => dist(a) - dist(b))[0];
+}
+
 function onNavigate(act) {
-	let prev = onpage;
+	let prev = onpage,
+		inGrid = document.activeElement.closest('.tile');
 	switch(true) {
 		case act == 'f':
 			onpage = 0;
@@ -196,6 +225,7 @@ function onNavigate(act) {
 	window.scrollTo(0, 0);
 	buildPage(onpage);
 	showEl(`div#page-${onpage}`);
+	if (inGrid) focusTile(pageTiles()[0]);
 }
 
 function updateNav() {
@@ -346,7 +376,7 @@ function buildPage(page) {
 		let zoom = document.createElement("button");
 		zoom.type = "button";
 		zoom.className = "zoom";
-		zoom.title = "Show cover";
+		zoom.title = "Show cover (I)";
 		zoom.setAttribute("aria-label", "Show cover");
 		zoom.innerHTML = zoomIcon;
 		cover.appendChild(zoom);
@@ -379,6 +409,7 @@ function updateSelection() {
 		document.body.classList.remove('selecting');
 		sessMenu.close();
 	}
+	$('#foo-details').toggleClass('hidden', n !== 1);
 	if (n >= 2) hideEl('#foo-open');
 	else showEl('#foo-open');
 	updateSelectAll();
@@ -386,7 +417,7 @@ function updateSelection() {
 
 // ids of the albums currently shown (filter result, all pages)
 function shownIds() {
-	return (filter.list || []).map(item => String(item[0]));
+	return [...new Set(filter.list.map(item => String(item[0])))];
 }
 
 // "Select all" / "Deselect all", depending on whether everything shown is selected
@@ -421,6 +452,70 @@ function onSelectAll() {
 	updateSelection();
 }
 
+let detailsTile = null, detailsLoad = null;
+
+async function showAlbumDetails(id, tile) {
+	if (busy) return;
+	detailsTile = tile;
+	detailsLoad?.abort();
+
+	let dialog = document.getElementById('album-details'),
+		status = dialog.querySelector('.details-status'),
+		meta = dialog.querySelector('.details-meta'),
+		tracks = dialog.querySelector('.details-tracks'),
+		controller = new AbortController();
+	detailsLoad = controller;
+	popin.hide();
+	status.textContent = 'Loading…';
+	meta.replaceChildren();
+	tracks.replaceChildren();
+	if (!dialog.open) dialog.showModal();
+	dialog.scrollTop = 0;
+	let timer = setTimeout(() => controller.abort(), 15000);
+	try {
+		let response = await fetch(`/album-details/${encodeURIComponent(id)}`, { signal: controller.signal });
+		if (!response.ok) throw new Error();
+		let album = await response.json();
+		if (detailsLoad !== controller || !dialog.open) return;
+		if (controller.signal.aborted) throw new Error();
+
+		for (let [label, value] of [
+			['Artist', album.artist], ['Album', album.album || album.name || album.title],
+			['Year', album.year], ['Genre', album.genre], ['Songs', album.songCount],
+			['Duration', album.durationText], ['Created', album.created]
+		]) {
+			let term = document.createElement('dt'), description = document.createElement('dd');
+			term.textContent = label;
+			description.textContent = value == null || value === '' ? '—' : value;
+			meta.append(term, description);
+		}
+		let heading = document.createElement('h3');
+		heading.textContent = 'Tracks';
+		tracks.append(heading);
+		if (album.tracks.length) {
+			let list = document.createElement('ul');
+			for (let track of album.tracks) {
+				let row = document.createElement('li'), number = document.createElement('span'),
+					title = document.createElement('span');
+				number.textContent = track.track ?? '—';
+				title.textContent = [track.artist, track.title].filter(Boolean).join(' - ') || '—';
+				row.append(number, title);
+				list.append(row);
+			}
+			tracks.append(list);
+		} else {
+			let empty = document.createElement('p');
+			empty.textContent = 'No tracks listed.';
+			tracks.append(empty);
+		}
+		status.textContent = '';
+	} catch {
+		if (dialog.open && detailsLoad === controller) status.textContent = 'Album details unavailable.';
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 function onCloseFoo() {
 	$('.tile.highlight').removeClass('highlight').attr('aria-pressed', 'false');
 	albumIds = [];
@@ -440,15 +535,15 @@ function showWait(hide=false) {
 }
 
 function onClickAlbum(tile) {
-	let albumId = String(tile.dataset.id),
-		selected = tile.classList.toggle('highlight')
-	;
-	tile.setAttribute('aria-pressed', selected ? 'true' : 'false');
-	if (selected) {
-		if (!albumIds.includes(albumId)) albumIds.push(albumId);
-	} else {
-		albumIds = albumIds.filter(item => item !== albumId);
-	}
+	let albumId = tile.dataset.id,
+		selected = !albumIds.includes(albumId);
+	if (selected) albumIds.push(albumId);
+	else albumIds = albumIds.filter(id => id !== albumId);
+	$('.tile').each(function() {
+		if (this.dataset.id !== albumId) return;
+		this.classList.toggle('highlight', selected);
+		this.setAttribute('aria-pressed', String(selected));
+	});
 	updateSelection();
 }
 
@@ -544,7 +639,7 @@ async function toggleStar(tile) {
 	if (!item || btn.disabled) return;
 	if (on) starred.add(id);
 	else starred.delete(id);
-	setStar(btn, on);
+	refreshStars();
 	btn.disabled = true;
 	let r = on
 		? await sessApi('/sessions/0/add', { items: [[id, item[1], item[3]]] })
@@ -553,12 +648,19 @@ async function toggleStar(tile) {
 	if (!r) {
 		if (on) starred.delete(id);
 		else starred.add(id);
-		setStar(btn, !on);
+		refreshStars();
 		return;
 	}
 	if (sess && sess.id == 0) {
 		Object.assign(sess, r);
 		updateSessBar();
+		if (!on) {
+			setData(allData.filter(entry => String(entry[0]) !== id));
+			albumIds = albumIds.filter(selected => selected !== id);
+			filter.key = null;
+			applyFilter();
+			updateSelection();
+		}
 	}
 	if (drawer.isOpen()) drawer.load();
 }
@@ -609,7 +711,8 @@ var toast = {
 function setBarMode(mode) {
 	barMode = mode == 'sess' ? 'sess' : 'foo';
 	$('.foo-container').toggleClass('mode-sess', barMode == 'sess');
-	$('#mode-switch').text(barMode == 'sess' ? '⇄ foobar' : '⇄ session'); // the other mode
+	let label = barMode == 'sess' ? 'Switch to foobar actions' : 'Switch to session actions';
+	$('#mode-switch').text(barMode == 'sess' ? '⇄ foo' : '⇄ sess').attr({ title: label + ' (B to focus action bar)', 'aria-label': label });
 	try { localStorage.barMode = barMode; } catch (e) {}
 	sessMenu.close();
 }
@@ -736,7 +839,7 @@ var drawer = {
 		list.innerHTML = '';
 		if (!r) return;
 		if (!r.sessions.length) {
-			list.innerHTML = '<p class="sess-note">No sessions yet. Select albums, then <b>session</b> &rarr; <b>add to</b> in the action bar.</p>';
+			list.innerHTML = '<p class="sess-note">No sessions yet. Select albums, then <b>sess</b> &rarr; <b>add to</b> in the action bar.</p>';
 			return;
 		}
 		for (let s of r.sessions) list.appendChild(drawer.row(s));
@@ -891,27 +994,11 @@ document.addEventListener("DOMContentLoaded", function(event) {
 		clearTimeout(filter.timer);
 		filter.timer = setTimeout(applyFilter, 150);
 	});
-	search.addEventListener('keydown', function(ev) {
-		if (ev.key == 'Escape') {
-			ev.preventDefault();
-			ev.stopPropagation(); // keep the selection
-			if (search.value) {
-				search.value = '';
-				applyFilter();
-			} else {
-				search.blur();
-			}
-		} else if (ev.key == 'Enter') {
-			applyFilter();
-		}
-	});
 	$('#search-clear').click(function() {
 		search.value = '';
 		applyFilter();
 		search.focus();
 	});
-
-	render(allData);
 
 	if ('IntersectionObserver' in window) {
 		observer = new IntersectionObserver(function(entries, obs) {
@@ -923,12 +1010,15 @@ document.addEventListener("DOMContentLoaded", function(event) {
 		}, { rootMargin: "300px 0px" });
 	}
 
+	render(allData);
+
 	// album tiles: one delegated handler for all pages
 	$(container).on('click', '.zoom', function(ev) {
 		ev.stopPropagation();
-		let img = $(this).closest('.cover').find('img')[0];
+		let tile = this.closest('.tile'),
+			img = tile.querySelector('img');
 		popin.hide();
-		if (img && !img.classList.contains('lazy')) lightbox.init(img, 100); // px guess
+		if (!busy && (img.naturalWidth > 100 || img.naturalHeight > 100)) lightbox.open(tile);
 	});
 	$(container).on('click', '.star', function(ev) {
 		ev.stopPropagation(); // not a selection
@@ -948,36 +1038,110 @@ document.addEventListener("DOMContentLoaded", function(event) {
 		window.addEventListener('scroll', popin.hide, { passive: true });
 		window.addEventListener('blur', popin.hide);
 	}
-	$(container).on('keydown', '.tile', function(ev) {
-		if (ev.target !== this) return;
-		if (ev.key == 'Enter' || ev.key == ' ') {
-			ev.preventDefault();
-			onClickAlbum(this);
-		}
+	$(container).on('focusin', '.tile', function(ev) {
+		let tile = this, target = ev.target;
+		requestAnimationFrame(function() {
+			if (document.activeElement === target && target.matches(':focus-visible')) revealTile(tile);
+		});
 	});
 
 	$('#lightbox, #curtain').click(lightbox.unbox);
 
-	document.addEventListener('keydown', function(ev) {
-		if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
-		if (ev.key == 'Escape') {
+	let details = document.getElementById('album-details'),
+		help = document.getElementById('shortcut-help'),
+		openHelp = function() {
+			if (busy || lightbox.tile) return;
 			popin.hide();
-			if (!$('#lightbox').hasClass('hidden')) { if (!busy) lightbox.unbox(); }
-			else if (sessMenu.isOpen()) sessMenu.close();
-			else if (drawer.isOpen()) drawer.close();
-			else if (albumIds.length) onCloseFoo();
+			help.showModal();
+		};
+
+	$('#help-btn').click(openHelp);
+	details.addEventListener('close', function() {
+		detailsLoad?.abort();
+		detailsLoad = null;
+		focusTile(detailsTile);
+		detailsTile = null;
+	});
+
+	document.addEventListener('keydown', function(ev) {
+		if (ev.defaultPrevented || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+		let key = ev.key, target = ev.target;
+		if (key === 'Escape') {
+			ev.preventDefault();
+			if (ev.repeat) return;
+			let preview = popin.cover;
+			popin.hide();
+			if (help.open || details.open) (help.open ? help : details).close();
+			else if (busy) return;
+			else if (lightbox.tile) lightbox.unbox();
+			else if (sessMenu.isOpen()) {
+				sessMenu.close();
+				document.getElementById('sess-add').focus();
+			} else if (drawer.isOpen()) {
+				drawer.close();
+				document.getElementById('sessions-btn').focus();
+			} else if (target === search) {
+				if (search.value) {
+					search.value = '';
+					applyFilter();
+				} else search.blur();
+			} else if (!preview && albumIds.length) onCloseFoo();
 			return;
 		}
-		// leave arrow keys to form controls
-		if (/^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return;
-		if (!$('#lightbox').hasClass('hidden')) return;
-		if (ev.key == '/' && allData.length) {
+		if (busy || help.open || sessMenu.isOpen() || drawer.isOpen()) return;
+		let direction = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0,
+			preview = lightbox.tile || details.open,
+			tile = target.closest('.tile');
+		if (lightbox.tile && key === 'Tab') ev.preventDefault();
+		if (target === search && key === 'Enter' && !preview) {
+			ev.preventDefault();
+			applyFilter();
+			onNavigate('f');
+			focusTile(pageTiles()[0]);
+			return;
+		}
+		if (target.matches('input, select, textarea') || target.isContentEditable) return;
+		if (direction && !ev.shiftKey) {
+			ev.preventDefault();
+			let tiles = pageTiles(),
+				index = tiles.indexOf(preview ? lightbox.tile || detailsTile : tile),
+				next = tiles[index < 0 && direction < 0 ? tiles.length - 1 : index + direction];
+			if (!next) return;
+			if (lightbox.tile) lightbox.open(next);
+			else if (details.open) showAlbumDetails(next.dataset.id, next);
+			else {
+				popin.hide();
+				focusTile(next);
+			}
+			return;
+		}
+		if (preview) return;
+		if (tile === target && (key === 'Enter' || key === ' ')) {
+			ev.preventDefault();
+			onClickAlbum(tile);
+			return;
+		}
+		if (direction) { // with shift: pages
+			if (!window.getSelection().isCollapsed) return;
+			ev.preventDefault();
+			onNavigate(direction < 0 ? 'p' : 'n');
+			return;
+		}
+		if (key === '/' && allData.length) { // shift+7 on some layouts
 			ev.preventDefault();
 			search.focus();
 			search.select();
+			return;
 		}
-		else if (ev.key == 'ArrowLeft') onNavigate('p');
-		else if (ev.key == 'ArrowRight') onNavigate('n');
+		if (ev.shiftKey) return;
+		if (tile && (key === 'ArrowUp' || key === 'ArrowDown')) {
+			ev.preventDefault();
+			popin.hide();
+			focusTile(rowTile(pageTiles(), tile, key === 'ArrowUp' ? -1 : 1));
+		} else if (key.toLowerCase() === 'h') openHelp();
+		else if (key.toLowerCase() === 'b') document.querySelector('.foo-container:not(.hidden) #mode-switch')?.focus();
+		else if (tile && key.toLowerCase() === 'd') showAlbumDetails(tile.dataset.id, tile);
+		else if (tile && key.toLowerCase() === 'i') lightbox.open(tile);
 	});
 
 	$('#to-top').click(function(ev) {
@@ -1013,6 +1177,11 @@ document.addEventListener("DOMContentLoaded", function(event) {
 		})();
 	});
 
+	$('#foo-details').click(function() {
+		if (albumIds.length !== 1) return;
+		let id = albumIds[0];
+		showAlbumDetails(id, pageTiles().find(tile => tile.dataset.id === id));
+	});
 	$('#foo-close').click(onCloseFoo);
 	$('#select-all').click(onSelectAll);
 

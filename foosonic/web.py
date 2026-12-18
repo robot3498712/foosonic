@@ -21,6 +21,7 @@ class Server():
 		app.route('/coverart/<id>')(self._coverart)
 		app.route('/coverart/<size>/<id>')(self._coverart)
 		app.route('/open/<id>')(self._open)
+		app.route('/album-details/<id>')(self._albumDetails)
 		app.route('/add/<client>/<mode>', methods=['POST'])(self._add)
 		app.route('/')(self._index)
 		app.route('/s/<int:sid>')(self._session)
@@ -82,6 +83,12 @@ class Server():
 		if not ok: return 'timeout', 504
 		if not found: return 'album directory not found', 404
 		return 'OK'
+
+	def _albumDetails(self, id):
+		ok, details = self._ask(f"\x03\0{id}", timeout=10)
+		if not ok: return 'timeout', 504
+		if not isinstance(details, dict): return 'album details unavailable', 502
+		return self.jsonify(details)
 
 	def _add(self, client, mode):
 		ids = self.request.form.get('ids', '')

@@ -89,11 +89,15 @@ class AlbumCatalog:
 		known, added, offset = self.data['albums'], 0, 0
 		while True:
 			page = self._page('newest', offset, size=50)
+			reachedKnown = False
 			for a in page:
-				if str(a['id']) in known: return added
-				known[str(a['id'])] = self._record(a)
-				added += 1
-			if len(page) < 50: return added
+				id = str(a['id'])
+				if id in known:
+					reachedKnown = True
+				else:
+					known[id] = self._record(a)
+					added += 1
+			if reachedKnown or len(page) < 50: return added
 			offset += 50
 
 	def refresh(self, force=False, pbar=None):
