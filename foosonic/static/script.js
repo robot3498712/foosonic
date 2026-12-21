@@ -443,6 +443,10 @@ function onSelectAll() {
 		let sel = new Set(albumIds);
 		for (let id of ids) if (!sel.has(id)) albumIds.push(id);
 	}
+	syncSelection();
+}
+
+function syncSelection() {
 	let sel = new Set(albumIds);
 	$('.tile').each(function() {
 		let on = sel.has(String(this.dataset.id));
@@ -513,6 +517,32 @@ async function showAlbumDetails(id, tile) {
 		if (dialog.open && detailsLoad === controller) status.textContent = 'Album details unavailable.';
 	} finally {
 		clearTimeout(timer);
+	}
+}
+
+function applyAddResult({repaired, failed, message}) {
+	let changes = new Map(Object.entries(repaired));
+	if (changes.size) {
+		for (let item of allData) {
+			let id = String(item[0]);
+			if (changes.has(id)) item[0] = changes.get(id);
+		}
+		setData(allData);
+		for (let [id, next] of changes) if (starred.delete(id)) starred.add(next);
+		$('.tile').each(function() {
+			let next = changes.get(this.dataset.id);
+			if (!next) return;
+			this.dataset.id = next;
+			let img = this.querySelector('img');
+			img.dataset.src = '/coverart/250/' + encodeURIComponent(next);
+			loadImage(img);
+		});
+	}
+	albumIds = failed.map(id => changes.get(id) || id);
+	syncSelection();
+	if (message) {
+		if (failed.length) alert(message);
+		else toast.show(message);
 	}
 }
 
@@ -1142,6 +1172,9 @@ document.addEventListener("DOMContentLoaded", function(event) {
 		else if (key.toLowerCase() === 'b') document.querySelector('.foo-container:not(.hidden) #mode-switch')?.focus();
 		else if (tile && key.toLowerCase() === 'd') showAlbumDetails(tile.dataset.id, tile);
 		else if (tile && key.toLowerCase() === 'i') lightbox.open(tile);
+		else if (!ev.repeat && key.toLowerCase() === 'o') {
+			if (tile || albumIds.length === 1) openDir(tile ? tile.dataset.id : albumIds[0]);
+		}
 	});
 
 	$('#to-top').click(function(ev) {
@@ -1158,24 +1191,24 @@ document.addEventListener("DOMContentLoaded", function(event) {
 		localStorage.scheme = dark ? "dark" : "light";
 	});
 
-	$('#foo-open').click(function() {
-		if (busy || !albumIds.length) return;
-		(async function() {
-			busy = true;
-			showWait();
-			const controller = new AbortController();
-			const timer = setTimeout(() => controller.abort(), 15000); // server gives up after 10s
-			try {
-				let r = await fetch(`/open/${encodeURIComponent(albumIds[0])}`, {signal: controller.signal});
-				if (!r.ok) alert(`open dir failed: ${r.status} ${await r.text()}`);
-			} catch (error) {
-				alert("request error or timeout");
-			}
-			clearTimeout(timer);
-			showWait(true);
-			busy = false;
-		})();
-	});
+	async function openDir(id) {
+		if (busy || !id) return;
+		busy = true;
+		showWait();
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), 15000); // server gives up after 10s
+		try {
+			let r = await fetch(`/open/${encodeURIComponent(id)}`, {signal: controller.signal});
+			if (!r.ok) alert(`open dir failed: ${r.status} ${await r.text()}`);
+		} catch (error) {
+			alert("request error or timeout");
+		}
+		clearTimeout(timer);
+		showWait(true);
+		busy = false;
+	}
+
+	$('#foo-open').click(() => openDir(albumIds[0]));
 
 	$('#foo-details').click(function() {
 		if (albumIds.length !== 1) return;
@@ -1228,19 +1261,18 @@ document.addEventListener("DOMContentLoaded", function(event) {
 			showWait();
 			const controller = new AbortController();
 			const timer = setTimeout(() => controller.abort(), 35000); // server gives up after 30s
-			let fd = new FormData(), ok = false;
-			fd.append('ids', albumIds.join(','));
+			let fd = new FormData();
+			fd.append('items', JSON.stringify(selectedItems()));
 			try {
 				let r = await fetch(`/add/${client}/${mode}`, {
 					method: 'POST', body: fd, signal: controller.signal
 				});
-				ok = r.ok;
-				if (!ok) alert(`add failed: ${r.status} ${await r.text()}`);
+				if (r.ok) applyAddResult(await r.json());
+				else alert(`add failed: ${r.status} ${await r.text()}`);
 			} catch (error) {
 				alert("request error or timeout");
 			}
 			clearTimeout(timer);
-			if (ok) onCloseFoo(); // keep the selection on failure, for a retry
 			showWait(true);
 			busy = false;
 		})();

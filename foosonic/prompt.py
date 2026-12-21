@@ -150,7 +150,8 @@ def pickSession(state, qout, e):
 	return _sessionList(state, qout, e, False)
 
 def _sessionList(state, qout, e, manage):
-	prompt = inquirer.select(message="Select session", choices=state.sessions,
+	new = [] if manage else [{"name": "+ new session", "value": ""}]
+	prompt = inquirer.select(message="Select session", choices=new + state.sessions,
 		long_instruction="rm: delete / ren: c-r" if manage else "new: c-a",
 		keybindings={"toggle": [], "toggle-all": [], "toggle-all-true": []},
 		default=None, show_cursor=False, style=style, height="100%")
@@ -196,7 +197,9 @@ def listArtists(state, qout, e):
 @task('choices')
 def listAlbums(state, qout, e):
 	''' albums, sessions (state.type 'session') and radio stations (state.type 'radio') '''
-	prompt = inquirer.fuzzy(message=f"Select {'session/album' if state.type == 'session' else state.type}", choices=state.choices,
+	message = f"Select {'session/album' if state.type == 'session' else state.type}"
+	if state.note: message += f"  [{state.note}]"
+	prompt = inquirer.fuzzy(message=message, choices=state.choices,
 		long_instruction="+foo: c-space / open: a-o / cover: a-i / genres: a-g / artists: a-a / radio: a-r / web: a-w / sess: a-s / store: c-s",
 		keybindings=_fuzzyKeys, match_exact=True, multiselect=True, default=state.fuzzy[state.type], style=style, height="100%",
 		transformer=lambda result: f"({len(result)})"
@@ -207,6 +210,7 @@ def listAlbums(state, qout, e):
 	def keepIdx():
 		state.fuzzy[state.type] = prompt._get_current_text().strip()
 		state.selChoiceIdx = prompt.content_control.selected_choice_index
+		state.marked = bool(prompt.selected_choices)
 	def keepView(): # for history: cursor and filter text as typed
 		keepIdx()
 		state.typed = prompt._get_current_text().strip()

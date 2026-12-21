@@ -14,6 +14,8 @@ class Server(Thread):
 		from werkzeug.serving import make_server
 
 		self.m3ufile = m3ufile
+		self.fetched = False
+		self.error = None
 		self.after_this_request, self.send_file = after_this_request, send_file
 
 		app = Flask(__name__)
@@ -40,6 +42,7 @@ class Server(Thread):
 	def _serve(self):
 		@self.after_this_request
 		def shutdown(response):
+			self.fetched = response.status_code in (200, 206)
 			Thread(target=self.server.shutdown).start()
 			return response
 
@@ -69,9 +72,11 @@ def _request(s, server):
 		})
 		req = Request(f"{c['url']}{'&' if '?' in c['url'] else '?'}{query}", headers={'Authorization': f"Basic {auth}"})
 		with urlopen(req, timeout=3): pass
-	except HTTPError: pass # an error status as before (requests didn't raise on it): only no answer counts as failed
-	except: # shut down the server gracefully
-		print("adding playlist failed")
+	except HTTPError as e:
+		# HTTP control may still have queued the command. Allow the fetch until the deadline.
+		server.error = f"Remote foobar returned HTTP {e.code}"
+	except Exception:
+		server.error = "Remote foobar unreachable"
 		server.shutdown()
 
 def run(s, m3ufile):
@@ -85,3 +90,7 @@ def run(s, m3ufile):
 	finally:
 		deadline.cancel()
 		server.server.server_close()
+	if not server.fetched:
+		error = server.error or "Remote foobar did not fetch the playlist in time"
+		print(error)
+		return error

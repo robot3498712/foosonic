@@ -91,11 +91,12 @@ class Server():
 		return self.jsonify(details)
 
 	def _add(self, client, mode):
-		ids = self.request.form.get('ids', '')
-		if not ids: return 'no ids', 400
-		ok, _ = self._ask(f"\x20\0{client}\0{mode}\0{ids}")
+		items = self.request.form.get('items')
+		if not items: return 'no albums', 400
+		ok, result = self._ask(f"\x20\0{client}\0{mode}\0{items}")
 		if not ok: return 'timeout', 504
-		return 'OK'
+		if not result or 'error' in result: return (result or {}).get('error', 'add failed'), 500
+		return self.jsonify(result)
 
 	def _index(self):
 		ok, choices = self._ask("\x30")

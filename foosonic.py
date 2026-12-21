@@ -34,6 +34,8 @@ class State:
 		self.sess = None
 		self.sig = None
 		self.typed = None   # filter text when leaving the album list via alt-left / alt-right
+		self.note = None    # feedback shown once in the album list
+		self.marked = False # entries were marked (tab) in the album list
 
 class Page:
 	def __init__(self, key, size, pbar=None):
@@ -133,9 +135,20 @@ def tWndManual():
 
 ''' --------------- remotes ---------------  '''
 
-def tRemote(m3ufile):
-	_state.remote = Thread(target=remote.run, args=[cfg.server, m3ufile], daemon=True)
+def tRemote(m3ufile, wait=False):
+	def send():
+		nonlocal error
+		try: error = remote.run(cfg.server, m3ufile)
+		except (Exception, SystemExit):
+			error = "Cannot start remote playlist transfer"
+			if not wait: print(error)
+
+	error = "Remote playlist fetch not confirmed"
+	_state.remote = Thread(target=send, daemon=True)
 	_state.remote.start()
+	if wait:
+		_state.remote.join(16) # returns once fetched; gives up after 15 s
+		return error
 
 
 ''' --------------- webapps ---------------  '''
@@ -336,6 +349,7 @@ def listAlbums():
 	histTrack()
 	tWeb()
 	show(prompt.listAlbums)
+	state.note = None
 	_state.shown.update(idx=state.selChoiceIdx, fuzzy=state.fuzzy.get(state.type))
 
 	if state.sig == "\x06":
@@ -836,109 +850,141 @@ def getAlbumDetailsById(id):
 
 ''' --------------- store & pipe ---------------  '''
 
-def add(ids, silent=False, foo=None, mode=None):
+def replacement(cat, old, label, missing):
+	# Compare complete labels: artist and album names can themselves contain slashes.
+	prefix, _, track = label.rpartition(' / ')
+	found = []
+	for id, name, artist, year, *_ in cat.data['albums'].values():
+		if id in missing: continue
+		if old:
+			if (name, artist, year) == old[1:4]: found.append((id, None))
+		elif label in (name, f"{artist}/{name}", f"{artist} / {name}", f"{name} / {artist}"):
+			found.append((id, None))
+		elif year and label in (f"{artist} / {year} / {name}", f"{name} / {year} / {artist}", f"{name} / {year}"):
+			found.append((id, None))
+		elif ' - ' in track and prefix in (name, f"{name} / {year}"):
+			found.append((id, track))
+	if len(found) == 1: return found[0]
+	return None, None
+
+def updateReferences(repaired):
+	def update(choices):
+		changed = False
+		for c in choices:
+			if str(c.value) in repaired:
+				c['value'] = repaired[str(c.value)]
+				changed = True
+		return changed
+
+	update(_state.choices)
+	for fname in glob(os.path.join(sd, 'cache', 'sess.*.obj')):
+		sess = sessLoad(fname)
+		if update(sess['choices']):
+			mtime = os.path.getmtime(fname)
+			sessSave(fname, sess['name'], sess['choices'])
+			os.utime(fname, (mtime, mtime)) # keep the place in the session list
+
+def repairAlbums(missing, labels, entries, mode):
+	cat = getCatalog()
+	old = (cat.load() or {}).get('albums', {})
+	# Direct CLI adds (-a) have no open list to supply the labels.
+	if missing.difference(labels):
+		for fname in glob(os.path.join(sd, 'cache', 'sess.*.obj')):
+			for c in sessLoad(fname)['choices']:
+				if str(c.value) in missing: labels.setdefault(str(c.value), c.name)
+		for id in missing.intersection(old):
+			labels.setdefault(id, f"{old[id][2]}/{old[id][1]}")
+	# A rename can leave both the scan count and the newest page unchanged.
+	if cat.refresh(force=True) == 'stale': return {}
+	repaired = {}
+	for id in missing:
+		new, track = replacement(cat, old.get(id), labels.get(id, ''), missing)
+		if not new: continue
+		try: entry = playlistEntry(new, mode, track)
+		except Exception: continue
+		if entry:
+			entries[id] = entry
+			repaired[id] = new
+	return repaired
+
+def add(ids, silent=False, foo=None, mode=None, labels=None):
 	if foo is None: foo = args['foo']
 	if mode is None: mode = args['mode']
-	_state._data, fnx, tasks, step, header, m3ufile = {}, [], [], 50, False, os.path.join(sd, f"./cache/{int(time())}.m3u8")
-	ids = deque([str(x) for x in ids if x is not None])
-	with open(m3ufile, mode="a", encoding="utf8") as fh:	
-		for id in ids:
-			if not "://" in id:
-				if mode == "stream":
-					fn = tAddAlbumByIdStream
-					if not header: header = fh.write("#EXTM3U\n")
-				else:
-					fn = tAddAlbumById
+	ids = [str(x) for x in ids if x is not None]
+	if labels is None: labels = {str(c.value): c.name for c in _state.choices}
+	entries, missing, repaired, error = {}, set(), {}, None
+	with ThreadPoolExecutor(cfg.perf["addThreads"]) as _state.tpe:
+		tasks = {_state.tpe.submit(playlistEntry, id, mode): id for id in dict.fromkeys(ids)}
+		for task in tqdm(as_completed(tasks), total=len(tasks), desc='Add', disable=silent):
+			id = tasks[task]
+			try: entries[id] = task.result()
+			except MissingAlbum: missing.add(id)
+			except Exception: pass # listed below with the other failed entries
+
+	if missing:
+		try:
+			repaired = repairAlbums(missing, labels, entries, mode)
+			if repaired: updateReferences(repaired)
+		except Exception as e:
+			error = f"Session repair failed ({type(e).__name__})"
+
+	failed = [id for id in ids if not entries.get(id)]
+	lines = [entries[id] for id in ids if entries.get(id)]
+	delivery = None
+	if not lines:
+		delivery = "Empty playlist"
+	else:
+		try:
+			m3ufile = os.path.join(sd, 'cache', f"{time_ns()}.m3u8")
+			with open(m3ufile, mode="w", encoding="utf8") as fh:
+				if mode == 'stream' or any('://' in id for id in ids): fh.write("#EXTM3U\n")
+				for line in lines: fh.write(line + "\n")
+			if foo and "remote" in foo:
+				delivery = tRemote(m3ufile, wait=silent)
 			else:
-				fn = tAddStation
-				if not header: header = fh.write("#EXTM3U\n")
-			fnx.append(partial(fn, id=id))
-		# end FOR
-		# preserving FIFO, flush to file on step
-		with tqdm(total=len(ids), desc='Add', disable=silent) as pbar:
-			with ThreadPoolExecutor(cfg.perf["addThreads"]) as _state.tpe:
-				for fn in fnx: tasks.append(_state.tpe.submit(fn))
-				for _ in as_completed(tasks):
-					pbar.update(1)
-					if not pbar.n % step:
-						with lock:
-							for i in itertools.count(start=0):
-								try:
-									if not ids[i] in _state._data: break
-									try: fh.write(_state._data[ids[i]] + "\n")
-									except:
-										if not silent: print(f"failed to add {ids[i]}")
-								except IndexError: # EODeque
-									break
-							for j in itertools.count(start=0):
-								if j==i: break
-								del _state._data[ids.popleft()]
-			# end WITH_TPE
-		# end WITH_TQDM
-		for id in ids:
-			try: fh.write(_state._data[id] + "\n")
-			except:
-				if not silent: print(f"failed to add {id}")
-	# end WITH_OPEN
-	del _state._data
-	try:
-		if os.stat(m3ufile).st_size < 12: raise ValueError
-		if (foo and "remote" in foo):
-			tRemote(m3ufile)
-		else:
-			p = Popen([cfg.foo, '/add', m3ufile])
-	except Exception as e:
-		if not silent: print(f"error adding playlist: {e}")
+				Popen([cfg.foo, '/add', m3ufile])
+		except Exception as e:
+			delivery = f"Cannot send playlist to {'remote' if foo and 'remote' in foo else 'local'} foobar ({type(e).__name__})"
 
-# threadpool dispatch
-def tAddAlbumById(id):
+	def names(l):
+		return ", ".join(labels.get(id, id) for id in l[:3]) + (f" and {len(l) - 3} more" if len(l) > 3 else "")
+
+	notes = []
+	if repaired: notes.append("Repaired: " + names(list(repaired)))
+	if failed: notes.append("Failed: " + names(failed))
+	if error: notes.append(error)
+	if delivery: notes.append(delivery)
+	if notes and not silent:
+		state.note = " | ".join(notes)
+		print(state.note)
+	return {'repaired': repaired, 'failed': ids if delivery else failed, 'message': '\n'.join(notes)}
+
+class MissingAlbum(Exception): pass
+
+def playlistEntry(id, mode, track=None):
 	if evTerm.is_set(): return
-	paths, r = [], _state.connector.conn.getAlbum(id)
-	if 'album' in r:
-		if ('songCount' in r['album'] and r['album']['songCount'] > 0):
-			for song in r['album']['song']:
-				p = song['path']
-				path = None
-				for k, v in cfg.pathmap.items():
-					if p.startswith(k):
-						path = f"{v}{p}"
-						break
-				if not path:
-					path = f'{cfg.pathmap["\0"]}{p}'
-				paths.append(path)
-			if len(paths):
-				with lock: _state._data[id] = "\n".join(paths)
-	return
-
-def tAddAlbumByIdStream(id):
-	if evTerm.is_set(): return
-	urls, r = [], _state.connector.conn.getAlbum(id)
-	if 'album' in r:
-		if ('songCount' in r['album'] and r['album']['songCount'] > 0):
-			af = lambda x: (x if len(x) <= 30 else x[:30].strip()) + " ~ "
-			if r['album']: album = af(f"{r['album']['name']}")
-			elif r['album']['title']: album = af(f"{r['album']['title']}")
-			else: album = ''
-
-			for song in r['album']['song']:
-				url = _state.connector.conn.stream(song['id'], maxBitRate=192)
-				urls.append(f"#EXTINF:{song['duration'] if song['duration'] else '-1'},{album}{song['artist']} - {song['title']}")
-				urls.append(url)
-			if len(urls):
-				with lock: _state._data[id] = "\n".join(urls)
-	return
-
-def tAddStation(id):
-	if evTerm.is_set(): return
-	urls, label = [], None
-	for k, v in cfg.radio.items():
-		if v == id:
-			label = k
-			break
-	urls.append(f"#EXTINF:-1,{label} - {id}")
-	urls.append(id)
-	with lock: _state._data[id] = "\n".join(urls)
-	return
+	if '://' in id:
+		label = next((k for k, v in cfg.radio.items() if v == id), None)
+		return f"#EXTINF:-1,{label} - {id}\n{id}"
+	try: album = _state.connector.conn.getAlbum(id)['album']
+	except DataNotFoundError: raise MissingAlbum
+	# On compilations the saved track artist can differ from the album artist.
+	if track and not any(track == f"{s.get('artist') or 'Unknown Artist'} - {s.get('title', '')}" for s in album['song']):
+		return
+	lines = []
+	if mode == 'stream':
+		name = album.get('name') or album.get('title') or ''
+		name = (name if len(name) <= 30 else name[:30].strip()) + " ~ "
+		for song in album['song']:
+			lines.append(f"#EXTINF:{song['duration'] or '-1'},{name}{song['artist']} - {song['title']}")
+			lines.append(_state.connector.conn.stream(song['id'], maxBitRate=192))
+	else:
+		for song in album['song']:
+			p = song['path']
+			root = next((v for k, v in cfg.pathmap.items() if p.startswith(k)), None)
+			if root is None: root = cfg.pathmap["\0"]
+			lines.append(f"{root}{p}")
+	return "\n".join(lines)
 
 
 ''' --------------- misc. tasks ---------------  '''
@@ -1013,6 +1059,7 @@ def getSessions():
 	_state.sessions, alIds = [], state.selChoice
 
 	_state.call.append(lambda: listAlbums())
+	args['sessmode'] = 'selected' if state.marked else 'all' # preselect
 	show(prompt.modeSession)
 	if state.sig == "\x08":
 		return clear()
@@ -1024,7 +1071,7 @@ def getSessions():
 		show(prompt.pickSession)
 		if state.sig == "\x08":
 			return clear()
-		if state.sig != "\x2B": # a session picked; c-a: new one
+		if state.sig != "\x2B" and state.selChoice: # a session picked; c-a or the first entry: new one
 			return expandSession(selected, alIds)
 	show(prompt.nameSession)
 	if state.sig == "\x08":
@@ -1046,7 +1093,15 @@ def trimSession():
 def expandSession(selected=False, alIds=[]):
 	''' add the list shown (all or the selected) to the session picked '''
 	sess = sessLoad(state.selChoice)
-	sessSave(state.selChoice, sess['name'], getSessionChoices(*splitChoices(sess['choices']), selected, alIds))
+	old = splitChoices(sess['choices'])
+	new = getSessionChoices(*old, selected, alIds)
+	sessSave(state.selChoice, sess['name'], new)
+	added = countChoices(new) - sum(map(len, old))
+	known = countChoices(getSessionChoices(selected=selected, alIds=alIds)) - added
+	state.note = f"{added} added to '{sess['name']}'" + (f", {known} already there" if known else "")
+
+def countChoices(choices):
+	return sum(1 for c in choices if c.value)
 
 def getSessionChoices(albums=frozenset(), songs=frozenset(), selected=False, alIds=[]):
 	''' the list shown (all, or the selected only) merged with albums / songs (entries of a session) '''
@@ -1057,7 +1112,9 @@ def getSessionChoices(albums=frozenset(), songs=frozenset(), selected=False, alI
 def makeSession(selected=False, alIds=[]):
 	fname = os.path.join(sd, f"./cache/sess.{int(time())}.obj")
 	_state.sessions.insert(0, Choice(fname, name=sessLabel(fname, state.selChoice)))
-	sessSave(fname, state.selChoice, _state.choices if not selected else getSessionChoices(selected=True, alIds=alIds))
+	choices = _state.choices if not selected else getSessionChoices(selected=True, alIds=alIds)
+	sessSave(fname, state.selChoice, choices)
+	state.note = f"{countChoices(choices)} stored in '{state.selChoice}'"
 
 def sessPath(sid):
 	return os.path.join(sd, f"./cache/sess.{int(sid)}.obj")
@@ -1305,11 +1362,12 @@ def show(fn):
 			import webbrowser
 			webbrowser.open(f"http://{cfg.server['web']['ip']}:{cfg.server['web']['port']}", new=2, autoraise=True)
 		elif r.startswith("\x20\0"):
-			(_, foo, mode, idsStr) = r.split("\0")
-			add(idsStr.split(","), silent=True, foo=foo, mode=mode)
-			# resolve a request promise; typically takes couple more seconds to complete the playlist transfer
-			# a more sophisticated approach will yield bool result
-			qout.put(None)
+			_, foo, mode, payload = r.split("\0")
+			try:
+				labels = {id: label for id, label, kind in json.loads(payload)}
+				qout.put(add(labels, silent=True, foo=foo, mode=mode, labels=labels))
+			except Exception as e:
+				qout.put({'error': f"Add failed ({type(e).__name__})"})
 		elif r == "\x30":
 			qout.put(list(_state.choices)) # shallow copy: the web thread reads it while this one goes on
 		elif r.startswith("\x40\0"):
@@ -1324,6 +1382,7 @@ def show(fn):
 	state.selChoice, state.selChoiceIdx = r.selChoice, r.selChoiceIdx
 	state.sig, state.fuzzy = r.sig, r.fuzzy
 	state.typed = getattr(r, 'typed', None)
+	state.marked = getattr(r, 'marked', False)
 # end show()
 
 def pmake(target, tty=None):
@@ -1381,7 +1440,7 @@ def main():
 	clean()
 
 	parser = ArgumentParser(description='foosonic client')
-	parser.add_argument('-v', '--version', action='version', version='0.4.0')
+	parser.add_argument('-v', '--version', action='version', version='0.4.1')
 	parser.add_argument('-a', '--add', help='add to foobar, such as <id1>[,<id2>]', required=False)
 	parser.add_argument('-f', '--foo', help='set foo: local | remote', required=False)
 	parser.add_argument('-l', '--size', help='list size, such as 50: start list (newest, random; default 25) and -s -y -g -ar results (default all); genres and artists picked in the app are always listed in full', required=False)
@@ -1502,7 +1561,8 @@ def main():
 # end main()
 
 if __name__ == "__main__":
-	import sys, os, re, pickle, itertools
+	import sys, os, re, pickle, json
+	from libsonic.errors import DataNotFoundError
 	from multiprocessing import (Event as mpEvent, Queue as mpQueue, Process)
 	from threading import (Event as tEvent, Thread, Lock)
 	from queue import Queue
@@ -1513,7 +1573,7 @@ if __name__ == "__main__":
 	from argparse import ArgumentParser
 	from copy import copy
 	from collections import deque
-	from time import time, strftime, localtime, sleep
+	from time import time, time_ns, strftime, localtime, sleep
 	from datetime import datetime, timezone
 	from random import shuffle
 	from tqdm import tqdm
