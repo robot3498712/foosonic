@@ -1,6 +1,6 @@
 # foosonic
 
-## [0.4.1] (2026-12-21)
+## [0.4.2] (2026-12-22)
 
 See the [changelog](changelog.md).
 
@@ -50,6 +50,8 @@ Matching is case-insensitive and ignores accents, so plain ASCII finds accented 
 * Some Latin letters are mapped explicitly: æ œ ß ø ł đ ð þ ı ħ ŧ ŋ, plus the Catalan middle dot (`collectiu` finds *Col·lectiu*). Ligatures such as ĳ ǆ ǉ ǌ ﬁ are split into their letters.
 
 This is only a partial transliteration. Non-Latin scripts (Cyrillic, Greek, CJK, ...) are not transliterated: *Кино* is found by `кино`, but not by `kino`. The same rules apply to the filter in the web app.
+
+Words given to `-s` and `-sa` also find songs by their words in any order across track artist, title and album, so `-s "lisa hill"` finds her track on a Various Artists compilation. This is done by the server and needs a gonic build from 2026-12-11 or later ([#785](https://github.com/sentriz/gonic/pull/785)); the 0.23.0 release doesn't have it. `-ar` and `artist:` likewise list the tracks of a matching artist on other albums, and `!` excludes them.
 
 Album searches use a local catalog (cache/albums.obj). It picks up added and removed albums on every search, and is rebuilt after `--scan` and at least once a week (`catalogDays` in _config.py). Run `-ual` after retagging to see the changes at once (`-uall` updates the genre and artist lists as well).
 

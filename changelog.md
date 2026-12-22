@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.2] (2026-12-22)
+
+Changes since 0.4.1:
+* Songs are found by their words in any order, across track artist, title and album.
+* `-ar` / `artist:` also list an artist's tracks on other albums (compilations, guest spots).
+* Accented search words also find the unaccented spelling on the server.
+* Searching songs by track artist needs a gonic build from 2026-12-11 or later.
+
 ## [0.4.1] (2026-12-21)
 
 Changes since 0.4.0:

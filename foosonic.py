@@ -602,12 +602,55 @@ def tGetSearch(fn, _key, _query, _size, pbar=None):
 def tGetArtist(id, _size):
 	Page('artist', _size).fetch(_state.connector.conn.getArtist, id)
 
-def getSearch(query, _size, _all=False):
+def serverText(s):
+	''' for server searches: accents folded, so either spelling finds both; other scripts stay as typed '''
+	n = query.norm(s)
+	return n if n.isascii() else s
+
+def songPages(text):
+	songs = []
+	for offset in range(0, 2000, 500):
+		try:
+			r = _state.connector.conn.search3(text, artistCount=0, albumCount=0, songCount=500, songOffset=offset)
+		except Exception as e:
+			print(f"song search failed ({type(e).__name__})")
+			break
+		page = r.get('searchResult3', {}).get('song', [])
+		songs.extend(page)
+		if len(page) < 500: break
+	return songs
+
+def searchSongs(q, phrase=True):
+	'''
+	songs for a query: the phrase as the server matches it (title or track artist), and its words in any order
+	across track artist, title and album; without words the tracks of the artists asked for
+	'''
+	words = [serverText(w) for w in q.raw]
+	texts = [' '.join(words)] if q.text else list(q.artists[0])
+	if len(words) > 1:
+		texts += [w for w in dict.fromkeys(words) if len(w) > 2 and w.lower() not in ('the', 'and')]
+	if not phrase: del texts[0]
+	with ThreadPoolExecutor(cfg.perf["searchThreads"]) as ex:
+		results = list(ex.map(songPages, texts))
+	found = {}
+	for i, songs in enumerate(results):
+		single = i or not phrase # matched one word only: check that the others are there too
+		for song in songs:
+			if not q.text:
+				if not any(a in query.norm(song.get('artist')) for a in q.artists[0]): continue
+			elif single:
+				hay = query.norm(f"{song.get('artist', '')} {song.get('title', '')} {song.get('album', '')}")
+				if not all(t in hay for t in q.text): continue
+			found.setdefault(str(song.get('id')), song)
+	return list(found.values())
+
+def getSearch(text, _size, _all=False):
 	_state._data, alDict, songDict, arIDs = {}, {}, {}, set()
+	sent = serverText(text)
 	with tqdm(desc='Search') as pbar:
 		with ThreadPoolExecutor(2) as _state.tpe:
-			_state.tpe.submit(tGetSearch, _state.connector.conn.search2, 'searchResult2', query, _size, pbar)
-			_state.tpe.submit(tGetSearch, _state.connector.conn.search3, 'searchResult3', query, _size, pbar)
+			_state.tpe.submit(tGetSearch, _state.connector.conn.search2, 'searchResult2', sent, _size, pbar)
+			_state.tpe.submit(tGetSearch, _state.connector.conn.search3, 'searchResult3', sent, _size, pbar)
 
 	if 'album' in _state._data['searchResult2']:
 		for album in _state._data['searchResult2']['album']:
@@ -625,6 +668,12 @@ def getSearch(query, _size, _all=False):
 	if 'artist' in _state._data['searchResult2']:
 		for artist in _state._data['searchResult2']['artist']:
 			if not artist['id'] in arIDs: arIDs.add(artist['id'])
+
+	# words in any order, after the phrase matches
+	try: q = query.build(text)
+	except ValueError: q = None
+	if q and q.textOnly and len(q.raw) > 1:
+		_state._data['searchResult3'].setdefault('song', []).extend(searchSongs(q, phrase=False))
 
 	# tag lookup
 	if 'album' in _state._data['searchResult3']:
@@ -657,8 +706,7 @@ def getSearch(query, _size, _all=False):
 		for album in _state._data['artist']['album']:
 			if album['id'] in _state.seen: continue
 			title = []
-			# WIP (transliterate)
-			if query.lower() in album['artist'].lower():
+			if query.norm(text) in query.norm(album['artist']):
 				title.append(album['artist'])
 				if 'year' in album and album['year']: title.append(f"{album['year']}")
 				title.append(album['name'])
@@ -718,28 +766,19 @@ def getRefined(q, _size, fallback=None):
 	alList.sort(key=lambda x: x[0].lower())
 	if _size < len(alList): alList = alList[:_size]
 
-	# songs: the server matches the typed text against song titles; their albums must pass the other filters
-	if q.text:
-		phrase, offset = ' '.join(q.raw), 0
-		while offset < 2000:
-			try:
-				r = _state.connector.conn.search3(phrase, artistCount=0, albumCount=0, songCount=500, songOffset=offset)
-			except Exception as e:
-				print(f"song search failed ({type(e).__name__})")
-				break
-			songs = r.get('searchResult3', {}).get('song', [])
-			for s in songs:
-				alId = str(s.get('albumId') or s.get('parent') or '')
-				if alId in alIds or alId in songIds: continue
-				if not (rec := cat.get(alId)): continue
-				if not q.filters(query.norm(rec[2]), rec[3], query.norm(rec[4])): continue
-				title = [rec[1]]
-				if rec[3]: title.append(str(rec[3]))
-				title.append(f"{s['artist'] if 'artist' in s else 'Unknown Artist'} - {s.get('title', '')}")
-				songList.append((' / '.join(title), alId))
-				songIds.add(alId)
-			if len(songs) < 500: break
-			offset += 500
+	# songs: titles and track artists (guests on compilations etc.); their albums must pass the other filters,
+	# where the artist filter counts the track artist as well
+	if q.text or q.artists[0]:
+		for song in searchSongs(q):
+			alId = str(song.get('albumId') or song.get('parent') or '')
+			if alId in alIds or alId in songIds: continue
+			if not (rec := cat.get(alId)): continue
+			if not q.filters(f"{query.norm(rec[2])} {query.norm(song.get('artist'))}", rec[3], query.norm(rec[4])): continue
+			title = [rec[1]]
+			if rec[3]: title.append(str(rec[3]))
+			title.append(f"{song['artist'] if 'artist' in song else 'Unknown Artist'} - {song.get('title', '')}")
+			songList.append((' / '.join(title), alId))
+			songIds.add(alId)
 		songList.sort(key=lambda x: x[0].lower())
 
 	for name, id in alList:
@@ -1440,15 +1479,15 @@ def main():
 	clean()
 
 	parser = ArgumentParser(description='foosonic client')
-	parser.add_argument('-v', '--version', action='version', version='0.4.1')
+	parser.add_argument('-v', '--version', action='version', version='0.4.2')
 	parser.add_argument('-a', '--add', help='add to foobar, such as <id1>[,<id2>]', required=False)
 	parser.add_argument('-f', '--foo', help='set foo: local | remote', required=False)
 	parser.add_argument('-l', '--size', help='list size, such as 50: start list (newest, random; default 25) and -s -y -g -ar results (default all); genres and artists picked in the app are always listed in full', required=False)
-	parser.add_argument('-s', '--search', help='search albums: words match artist + album in any order, "exact phrase"; keywords year: genre: artist: (see -y -g -ar); combinable with -y -g -ar', required=False)
+	parser.add_argument('-s', '--search', help='search albums: words match artist + album in any order, "exact phrase"; also songs by track artist, title and album; keywords year: genre: artist: (see -y -g -ar); combinable with -y -g -ar', required=False)
 	parser.add_argument('-sa', '--searchall', help='issue search query with artist lookup', required=False)
 	parser.add_argument('-y', '--year', help='albums by year: 1979 | 1975-1985 | 1990- | -1969 | 90s, comma = or', required=False)
 	parser.add_argument('-g', '--genre', help='albums by *genre*: comma = or, ! = not, such as "rock,!psych"', required=False)
-	parser.add_argument('-ar', '--artist', help='albums by *artist*: comma = or, ! = not', required=False)
+	parser.add_argument('-ar', '--artist', help='albums by *artist* and their tracks on other albums: comma = or, ! = not', required=False)
 	parser.add_argument('-i', '--details', help='print details via id', required=False)
 	parser.add_argument('-m', '--mode', help='set mode: stream | fs', required=False)
 	parser.add_argument('-r', '--radio', help='select radio station', action='store_true', required=False)
