@@ -108,12 +108,12 @@ class Server():
 		return self.json.dumps(v).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
 
 	def _page(self, choices, session=None):
-		# list of [id, name, kind] keeps the order; kind 's': songs (after the separator), else 'a'
+		# list of [id, name, kind] keeps the order; kind 'k' / 's': keyword matches / songs (after their separator), else 'a'
 		d, kind = [], 'a'
 		for choice in choices:
 			value = getattr(choice, 'value', None)
 			if not value:
-				kind = 's'
+				kind = choice.get('kind', 's')
 				continue
 			d.append([value, choice.name, kind])
 		# the starlog's ids, to show their stars

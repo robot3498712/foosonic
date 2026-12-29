@@ -102,8 +102,9 @@ class Choice(dict):
 
 class Separator(Choice):
 	''' workaround: fuzzy prompts raise on built-in sep usage. compact ex. f"{'~'*50}" '''
-	def __init__(self, name=f"{'\u00B7'*49}\U0001F47B"):
+	def __init__(self, name=f"{'\u00B7'*49}\U0001F47B", kind='s'):
 		super().__init__(value=None, name=name)
+		self['kind'] = kind # what follows: 's' songs, 'k' albums found by keyword
 
 
 ''' --------------- helpers ---------------  '''
@@ -558,7 +559,7 @@ def getAlbumsByArtists(_size):
 	_state.choices.extend(joinChoices(alDict, songDict))
 
 	if numRes := len(_state.choices):
-		state.numRes = numRes if not len(songDict) else numRes-1
+		state.numRes = numRes
 		_state.call.append(lambda: listAlbums())
 		clear()
 	else: print("no result")
@@ -607,23 +608,48 @@ def serverText(s):
 	n = query.norm(s)
 	return n if n.isascii() else s
 
-def songPages(text):
-	songs = []
-	for offset in range(0, 2000, 500):
+def searchPages(text, withAlbums=False):
+	''' songs (up to 2000) and, if asked for, albums (up to 10000) the server finds; both in the same requests '''
+	songs, albums = [], []
+	more = {'song': True, 'album': withAlbums}
+	for offset in range(0, 10000, 500):
 		try:
-			r = _state.connector.conn.search3(text, artistCount=0, albumCount=0, songCount=500, songOffset=offset)
+			r = _state.connector.conn.search3(text, artistCount=0, albumCount=500 if more['album'] else 0, albumOffset=offset,
+				songCount=500 if more['song'] else 0, songOffset=offset)
 		except Exception as e:
 			print(f"song search failed ({type(e).__name__})")
 			break
-		page = r.get('searchResult3', {}).get('song', [])
-		songs.extend(page)
-		if len(page) < 500: break
-	return songs
+		r = r.get('searchResult3', {})
+		for key, found in (('song', songs), ('album', albums)):
+			if not more[key]: continue
+			page = r.get(key, [])
+			found.extend(page)
+			more[key] = len(page) == 500
+		if offset >= 1500: more['song'] = False
+		if not any(more.values()): break
+	return songs, albums
 
-def searchSongs(q, phrase=True):
+# typographic characters the server reads as ascii
+_typo = str.maketrans({'\u2018': "'", '\u2019': "'", '\u201C': '"', '\u201D': '"', '\u2013': '-', '\u2014': '-', '\u200B': None})
+
+def keywordIds(text, albums):
+	'''
+	ids of the albums the server found for text although their title doesn't have it: found by keyword
+	(or by a non-latin title, which the server also matches in latin transcription)
+	'''
+	plain = lambda s: query.norm(s).translate(_typo)
+	# as the server matches: other text between the words, * at the end, SQL wildcards
+	pattern = '.*'.join(re.escape(w) for w in plain(text).removesuffix('*').split())
+	title = re.compile(pattern.replace('%', '.*').replace('_', '.'))
+	return {str(a['id']) for a in albums if not title.search(plain(a.get('name') or a.get('title')))}
+
+def searchSongs(q, phrase=True, keywords=False):
 	'''
 	songs for a query: the phrase as the server matches it (title or track artist), and its words in any order
 	across track artist, title and album; without words the tracks of the artists asked for
+	keywords: a word may also be a keyword of the album; returns (songs, tagged, ids) then,
+		tagged(id, hay): True if album id has each word in hay (normalized) or as a keyword
+		ids: albums with a keyword for any of the words
 	'''
 	words = [serverText(w) for w in q.raw]
 	texts = [' '.join(words)] if q.text else list(q.artists[0])
@@ -631,18 +657,24 @@ def searchSongs(q, phrase=True):
 		texts += [w for w in dict.fromkeys(words) if len(w) > 2 and w.lower() not in ('the', 'and')]
 	if not phrase: del texts[0]
 	with ThreadPoolExecutor(cfg.perf["searchThreads"]) as ex:
-		results = list(ex.map(songPages, texts))
+		results = list(ex.map(partial(searchPages, withAlbums=keywords and bool(q.text)), texts))
+	# albums by keyword: for the whole phrase, and for each word
+	byKeyword = {query.norm(t).strip(): keywordIds(t, albums) for t, (_, albums) in zip(texts, results)} if keywords else {}
+	whole = byKeyword.get(query.norm(texts[0]).strip(), ()) if phrase and texts else ()
+	def tagged(id, hay):
+		return id in whole or all(t in hay or id in byKeyword.get(t, ()) for t in q.text)
 	found = {}
-	for i, songs in enumerate(results):
+	for i, (songs, _) in enumerate(results):
 		single = i or not phrase # matched one word only: check that the others are there too
 		for song in songs:
 			if not q.text:
 				if not any(a in query.norm(song.get('artist')) for a in q.artists[0]): continue
 			elif single:
 				hay = query.norm(f"{song.get('artist', '')} {song.get('title', '')} {song.get('album', '')}")
-				if not all(t in hay for t in q.text): continue
+				if not tagged(str(song.get('albumId') or song.get('parent') or ''), hay): continue
 			found.setdefault(str(song.get('id')), song)
-	return list(found.values())
+	songs = list(found.values())
+	return (songs, tagged, set().union(*byKeyword.values())) if keywords else songs
 
 def getSearch(text, _size, _all=False):
 	_state._data, alDict, songDict, arIDs = {}, {}, {}, set()
@@ -722,7 +754,7 @@ def getSearch(text, _size, _all=False):
 	_state.choices.extend(joinChoices(alDict, songDict))
 
 	if numRes := len(_state.choices):
-		state.numRes = numRes if not len(songDict) else numRes-1
+		state.numRes = numRes
 		_state.call.append(lambda: listAlbums())
 		clear()
 	else: print("no result")
@@ -753,23 +785,35 @@ def updateAlbums():
 
 # combined search over the local album catalog: text AND year AND genre AND artist
 def getRefined(q, _size, fallback=None):
-	_state.choices, alList, songList, alIds, songIds = [], [], [], set(), set()
+	_state.choices, alList, kwList, songList, alIds, songIds = [], [], [], [], set(), set()
 	cat = getCatalog()
 	if not refreshCatalog(cat):
 		if fallback: return fallback()
 		return
 
+	def entry(r):
+		(id, name, artist, year, *_) = r
+		return (' / '.join(x for x in (artist, str(year) if year else None, name) if x), id)
+
 	for r in cat.search(q):
-		(id, name, artist, year, genre, _) = r
-		alList.append((' / '.join(x for x in (artist, str(year) if year else None, name) if x), id))
-		alIds.add(id)
+		alList.append(entry(r))
+		alIds.add(r[0])
 	alList.sort(key=lambda x: x[0].lower())
 	if _size < len(alList): alList = alList[:_size]
 
 	# songs: titles and track artists (guests on compilations etc.); their albums must pass the other filters,
 	# where the artist filter counts the track artist as well
 	if q.text or q.artists[0]:
-		for song in searchSongs(q):
+		songs, tagged, ids = searchSongs(q, keywords=True)
+		# albums by keyword, or by keyword for some words and artist or title for the others
+		for id in ids - alIds:
+			if not (rec := cat.get(id)): continue
+			artist = query.norm(rec[2])
+			if not tagged(id, f"{artist} {query.norm(rec[1])}") or not q.filters(artist, rec[3], query.norm(rec[4])): continue
+			kwList.append(entry(rec))
+			alIds.add(id)
+		kwList.sort(key=lambda x: x[0].lower())
+		for song in songs:
 			alId = str(song.get('albumId') or song.get('parent') or '')
 			if alId in alIds or alId in songIds: continue
 			if not (rec := cat.get(alId)): continue
@@ -781,15 +825,13 @@ def getRefined(q, _size, fallback=None):
 			songIds.add(alId)
 		songList.sort(key=lambda x: x[0].lower())
 
-	for name, id in alList:
-		_state.choices.append(Choice(id, name=name))
-	if len(songList):
-		_state.choices.append(Separator())
-	for name, id in songList:
-		_state.choices.append(Choice(id, name=name))
+	for kind, entries in (('a', alList), ('k', kwList), ('s', songList)):
+		if kind != 'a' and len(entries): _state.choices.append(Separator(kind=kind))
+		for name, id in entries:
+			_state.choices.append(Choice(id, name=name))
 
 	if numRes := len(_state.choices):
-		state.numRes = numRes if not len(songList) else numRes-1
+		state.numRes = numRes
 		_state.call.append(lambda: listAlbums())
 		clear()
 	else: print("no result")
@@ -1077,12 +1119,12 @@ def sessList():
 	return [Choice(fname, name=sessLabel(fname, sessLoad(fname)['name'])) for fname in files]
 
 def splitChoices(choices, keep=None):
-	''' (label, id) entries of the albums and of the songs (after the separator); keep: filter '''
+	''' (label, id) entries of the albums (with those found by keyword) and of the songs (after the separator); keep: filter '''
 	albums, songs = set(), set()
 	part = albums
 	for c in choices:
 		if not c.value: # the separator
-			part = songs
+			part = albums if c.get('kind') == 'k' else songs
 			continue
 		if keep is None or keep(c): part.add((c.name, c.value))
 	return albums, songs
@@ -1151,7 +1193,8 @@ def getSessionChoices(albums=frozenset(), songs=frozenset(), selected=False, alI
 def makeSession(selected=False, alIds=[]):
 	fname = os.path.join(sd, f"./cache/sess.{int(time())}.obj")
 	_state.sessions.insert(0, Choice(fname, name=sessLabel(fname, state.selChoice)))
-	choices = _state.choices if not selected else getSessionChoices(selected=True, alIds=alIds)
+	byKeyword = any(c.get('kind') == 'k' for c in _state.choices) # stored with the other albums
+	choices = getSessionChoices(selected=selected, alIds=alIds) if selected or byKeyword else _state.choices
 	sessSave(fname, state.selChoice, choices)
 	state.note = f"{countChoices(choices)} stored in '{state.selChoice}'"
 
@@ -1479,11 +1522,11 @@ def main():
 	clean()
 
 	parser = ArgumentParser(description='foosonic client')
-	parser.add_argument('-v', '--version', action='version', version='0.4.2')
+	parser.add_argument('-v', '--version', action='version', version='0.4.3')
 	parser.add_argument('-a', '--add', help='add to foobar, such as <id1>[,<id2>]', required=False)
 	parser.add_argument('-f', '--foo', help='set foo: local | remote', required=False)
 	parser.add_argument('-l', '--size', help='list size, such as 50: start list (newest, random; default 25) and -s -y -g -ar results (default all); genres and artists picked in the app are always listed in full', required=False)
-	parser.add_argument('-s', '--search', help='search albums: words match artist + album in any order, "exact phrase"; also songs by track artist, title and album; keywords year: genre: artist: (see -y -g -ar); combinable with -y -g -ar', required=False)
+	parser.add_argument('-s', '--search', help='search albums: words match artist + album in any order, "exact phrase"; also albums by keyword (needs server support) and songs by track artist, title and album; filters year: genre: artist: (see -y -g -ar); combinable with -y -g -ar', required=False)
 	parser.add_argument('-sa', '--searchall', help='issue search query with artist lookup', required=False)
 	parser.add_argument('-y', '--year', help='albums by year: 1979 | 1975-1985 | 1990- | -1969 | 90s, comma = or', required=False)
 	parser.add_argument('-g', '--genre', help='albums by *genre*: comma = or, ! = not, such as "rock,!psych"', required=False)

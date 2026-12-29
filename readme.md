@@ -1,6 +1,6 @@
 # foosonic
 
-## [0.4.2] (2026-12-22)
+## [0.4.3] (2026-12-29)
 
 See the [changelog](changelog.md).
 
@@ -52,6 +52,14 @@ Matching is case-insensitive and ignores accents, so plain ASCII finds accented 
 This is only a partial transliteration. Non-Latin scripts (Cyrillic, Greek, CJK, ...) are not transliterated: *Кино* is found by `кино`, but not by `kino`. The same rules apply to the filter in the web app.
 
 Words given to `-s` and `-sa` also find songs by their words in any order across track artist, title and album, so `-s "lisa hill"` finds her track on a Various Artists compilation. This is done by the server and needs a gonic build from 2026-12-11 or later ([#785](https://github.com/sentriz/gonic/pull/785)); the 0.23.0 release doesn't have it. `-ar` and `artist:` likewise list the tracks of a matching artist on other albums, and `!` excludes them.
+
+`-s` also finds albums by keyword, if the server supports it (a gonic build with album keywords, i.e. the `KEYWORDS` tag; not in the official gonic so far):
+* `-s hammond` lists albums with that keyword, `-s "floyd psychedelic"` also those with one word in artist or title and the other as keyword, `-s "lisa hammond"` also a song by Lisa on an album with that keyword.
+* These albums are listed between the albums and the songs; the web app has a heading for them. `-y` `-g` `-ar` apply as well, `-l` doesn't. In a session they are stored like any other album.
+* Keywords come from the server, so new ones are found after a scan, without `-ual`.
+* Non-Latin titles are also matched in the server's Latin transcription (`ost` in *костры*), and listed there too.
+
+`-g` and `genre:` look at all genres of an album, if the server lists them (OpenSubsonic).
 
 Album searches use a local catalog (cache/albums.obj). It picks up added and removed albums on every search, and is rebuilt after `--scan` and at least once a week (`catalogDays` in _config.py). Run `-ual` after retagging to see the changes at once (`-uall` updates the genre and artist lists as well).
 

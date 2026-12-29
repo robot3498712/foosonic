@@ -1,5 +1,5 @@
 '''
-local album catalog: all albums (id, name, artist, year, genre, created), cached in cache/albums.obj
+local album catalog: all albums (id, name, artist, year, genres, created), cached in cache/albums.obj
 
 kept current on every refresh():
 	- full rebuild if missing, invalidated (after --scan), older than MAX_AGE,
@@ -14,7 +14,7 @@ from foosonic.query import norm
 
 MAX_AGE = 604800  # s (1 week), default; full rebuild when older (catches retagged albums; -ual for at once); cfg.perf['catalogDays']
 PAGE = 500        # albums per request
-VERSION = 1
+VERSION = 2       # 2: all genres of an album, not just the first
 
 class CatalogError(Exception): pass
 
@@ -22,7 +22,7 @@ class AlbumCatalog:
 	def __init__(self, conn, path, threads=4, maxAge=MAX_AGE):
 		self.conn, self.path, self.threads = conn, path, max(1, int(threads or 1))
 		self.maxAge = maxAge
-		self.data = None    # {'v', 'built', 'count', 'albums': {id: (id, name, artist, year, genre, created)}}
+		self.data = None    # {'v', 'built', 'count', 'albums': {id: (id, name, artist, year, genres, created)}}
 		self.index = None   # [(record, artist_n, name_n, genre_n)]
 
 	# --- storage
@@ -50,8 +50,10 @@ class AlbumCatalog:
 
 	@staticmethod
 	def _record(a):
+		# all genres (OpenSubsonic), else the single one
+		genres = [g['name'] for g in a.get('genres') or [] if isinstance(g, dict) and g.get('name')]
 		return (str(a['id']), a.get('name') or a.get('title') or '', a.get('artist') or '',
-			int(a.get('year') or 0), a.get('genre') or '', a.get('created') or '')
+			int(a.get('year') or 0), '; '.join(genres) or a.get('genre') or '', a.get('created') or '')
 
 	def _scanStatus(self):
 		r = self.conn.getScanStatus()['scanStatus']

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.3] (2026-12-29)
+
+Changes since 0.4.2:
+* `-s` also finds albums by keyword, if the server supports it; they are listed in their own section. See the [readme](readme.md#search).
+* `-g` / `genre:` look at all genres of an album, not just the first. The album catalog is rebuilt once.
+* End jumps to the last entry in lists with songs (was the one before).
+
 ## [0.4.2] (2026-12-22)
 
 Changes since 0.4.1:

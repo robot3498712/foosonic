@@ -9,7 +9,7 @@ var onpage = 0,
 	observer = null,
 	albumIds = [],
 	busy = false,
-	allData = [], // [id, name, normalized name, kind ('a' album, 's' song)]
+	allData = [], // [id, name, normalized name, kind ('a' album, 'k' album found by keyword, 's' song)]
 	byId = new Map(), // id -> item of allData
 	sess = null, // the session shown (page /s/<id>): {id, name, albums, songs, created}
 	barMode = 'foo', // action bar: 'foo' foobar actions, 'sess' session actions
@@ -191,7 +191,7 @@ function focusTile(tile) {
 	revealTile(tile);
 }
 
-// the tile one row up (-1) or down (1), nearest in x; rows differ around the songs heading
+// the tile one row up (-1) or down (1), nearest in x; rows differ around the headings
 function rowTile(tiles, tile, step) {
 	let rows = [...new Set(tiles.map(t => t.offsetTop))],
 		top = rows[rows.indexOf(tile.offsetTop) + step],
@@ -339,10 +339,10 @@ function buildPage(page) {
 	let first = page * perPage;
 	for (let [k, [id, name, , kind]] of pagedata[page].entries()) {
 		let prev = filter.list[first + k - 1];
-		if (kind == 's' && (!prev || prev[3] != 's')) {
+		if (kind != 'a' && (!prev || prev[3] != kind)) {
 			let h = document.createElement("div");
 			h.className = "divider";
-			h.textContent = "Songs";
+			h.textContent = kind == 'k' ? "Keywords" : "Songs";
 			frag.appendChild(h);
 		}
 		let tile = document.createElement("div");
@@ -987,7 +987,7 @@ document.addEventListener("DOMContentLoaded", function(event) {
 	;
 	perPage = perRow * 10;
 
-	setData(data.map(item => [item[0], item[1], norm(item[1]), item[2] == 's' ? 's' : 'a']));
+	setData(data.map(item => [item[0], item[1], norm(item[1]), ['k', 's'].includes(item[2]) ? item[2] : 'a']));
 
 	try { sess = JSON.parse(document.getElementById("session").textContent); }
 	catch (e) { sess = null; }
